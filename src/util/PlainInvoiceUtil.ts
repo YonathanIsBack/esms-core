@@ -1,32 +1,59 @@
-import dayjs from "dayjs";
-import CurrencyUtil from "./CurrencyUtil";
+import dayjs from 'dayjs';
+import { ServiceTransaction } from 'src/servicetransaction/model/ServiceTransaction.entity';
+import { ServiceTransactionDtl } from 'src/servicetransaction/model/ServiceTransactionDtl.entity';
+import CurrencyUtil from './CurrencyUtil';
+
+const INVOICE_DATE_FORMAT = 'DD-MM-YYYY';
 
 export default class PlainInvoiceUtil {
-    static buildPlainInvoice(transaction) {
-        return `${this.getHeader()}\n\n${this.getCustomerName(transaction.customer.customerName)}\n\n${this.getTransactionDate(transaction.transactionDate)}\n\n${this.getTransactionUid(transaction.transactionCode)}\n\n${transaction.serviceTransactionDtls.map((serviceTransactionDtl) => this.getTransactionDetail(serviceTransactionDtl))}\n\n-------------------\nTotal:\n${CurrencyUtil.formatCurrency(transaction.serviceTransactionDtls.reduce(
-            (tempSum, serviceTransactionDtl) =>
-              serviceTransactionDtl.price + tempSum,
-            0,
-          ))}\n\nThank you for using our services\nBest Regards\n\n\n\nSigned Here\nYonathan`
-    }
+  static buildPlainInvoice(transaction: ServiceTransaction): string {
+    const details = transaction.serviceTransactionDtls ?? [];
+    const total = details.reduce(
+      (sum: number, detail: ServiceTransactionDtl) =>
+        Number(detail.price ?? 0) + sum,
+      0,
+    );
 
-    static getHeader() {
-        return `Yonathan Co.`
-    }
+    return [
+      this.getHeader(),
+      this.getCustomerName(transaction.customer?.customerName),
+      this.getTransactionDate(transaction.transactionDate),
+      this.getTransactionUid(transaction.transactionCode),
+      details
+        .map((detail: ServiceTransactionDtl) =>
+          this.getTransactionDetail(detail),
+        )
+        .join('\n'),
+      '-------------------',
+      'Total:',
+      CurrencyUtil.formatCurrency(total),
+      'Thank you for using our services',
+      'Best Regards',
+      '',
+      '',
+      '',
+      'Signed Here',
+      'Yonathan',
+    ].join('\n\n');
+  }
 
-    static getCustomerName(customerName) {
-        return `Customer Name:\n${customerName}`;
-    }
+  static getHeader(): string {
+    return 'Yonathan Co.';
+  }
 
-    static getTransactionDate(transactionDate) {
-        return `Transaction Date:\n${dayjs(transactionDate).format('DD-MM-YYYY')}`;
-    }
+  static getCustomerName(customerName: string | undefined): string {
+    return `Customer Name:\n${customerName ?? ''}`;
+  }
 
-    static getTransactionUid(uid) {
-        return `Transaction UID:\n${uid}`;
-    }
+  static getTransactionDate(transactionDate: Date): string {
+    return `Transaction Date:\n${dayjs(transactionDate).format(INVOICE_DATE_FORMAT)}`;
+  }
 
-    static getTransactionDetail(transactionDetail) {
-        return `1x\n${transactionDetail.itemName}\n${transactionDetail.solution}\nPrice: ${CurrencyUtil.formatCurrency(transactionDetail.price)}`;
-    }
-};
+  static getTransactionUid(transactionCode: string): string {
+    return `Transaction UID:\n${transactionCode}`;
+  }
+
+  static getTransactionDetail(detail: ServiceTransactionDtl): string {
+    return `1x\n${detail.itemName}\n${detail.solution ?? ''}\nPrice: ${CurrencyUtil.formatCurrency(detail.price ?? 0)}`;
+  }
+}

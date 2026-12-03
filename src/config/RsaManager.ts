@@ -46,7 +46,10 @@ class RsaManager {
   static decrypt(ciphertext: string): string {
     this.ensureInitialized();
     const buffer = crypto.privateDecrypt(
-      { key: this.privateKey, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING },
+      {
+        key: this.privateKey,
+        padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+      },
       Buffer.from(ciphertext, 'base64'),
     );
     return buffer.toString('utf8');

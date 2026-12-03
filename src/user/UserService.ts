@@ -1,146 +1,193 @@
-import { BadRequestException, Injectable, UnauthorizedException, UseInterceptors } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
 import * as jwt from 'jsonwebtoken';
-import { TransactionInterceptor } from 'src/config/TransactionInterceptor';
+import { EntityManager, Like, Repository } from 'typeorm';
+import {
+  BaseService,
+  PaginatedResult,
+  PaginationOptions,
+} from 'src/core/BaseService';
+import { EntityAlreadyExistException } from 'src/core/exception/EntityAlreadyExistException';
+import { FailedLoginException } from 'src/core/exception/FailedLoginException';
+import { RecordValidationException } from 'src/core/exception/RecordValidationException';
+import { SessionTokenNotValidException } from 'src/core/exception/SessionTokenNotValidException';
 import RsaManager from 'src/config/RsaManager';
-import { ResourceNotFoundException } from 'src/exception/ResourceNotFoundException';
-import { UserRepository } from './UserRepository';
-import { User } from './model/User.entity';
+import { PublicUser, User } from './model/User.entity';
 import { UserDto } from './model/UserDto';
 
+const USERNAME_MAX_LENGTH = 25;
+const TOKEN_LIFETIME = '24h';
+
+export type LoginResult = {
+  username: string;
+  jwtToken: string;
+  validUntil: string;
+};
+
 @Injectable()
-export class UserService {
-  constructor(private readonly userRepository: UserRepository) {}
-
-  async findAll(): Promise<User[]> {
-    return this.userRepository.find();
+export class UserService extends BaseService<User> {
+  constructor(@InjectRepository(User) repository: Repository<User>) {
+    super(User, repository, 'User');
   }
 
-  async findById(id: number): Promise<User> {
-    const user = await this.userRepository.findOneBy({ id });
+  async getAll(
+    options: PaginationOptions = {},
+    transaction?: EntityManager,
+  ): Promise<PaginatedResult<PublicUser>> {
+    const result = await this.findAllPaginated(options, transaction);
 
-    if (user == null) {
-      throw new ResourceNotFoundException(`${User.name} with ID : ${id}`);
+    return {
+      data: result.data.map((user) => this.toPublicUser(user)),
+      pagination: result.pagination,
+    };
+  }
+
+  async getPublicUserById(id: number): Promise<PublicUser> {
+    return this.toPublicUser(await this.getOneById(id));
+  }
+
+  protected override buildSearchWhereClause(
+    searchParam: string | undefined,
+  ): Record<string, unknown> | undefined {
+    if (searchParam == null || searchParam === '') {
+      return undefined;
     }
 
-    return user;
+    return { username: Like(`%${searchParam}%`) };
   }
 
-  async findBy(options: object): Promise<User> {
-    const user = await this.userRepository.findOneBy(options);
-
-    if (user == null) {
-      throw new ResourceNotFoundException(User.name);
-    }
-
-    return user;
-  }
-
-  @UseInterceptors(TransactionInterceptor)
-  async create(userDto: UserDto): Promise<Omit<User, 'password'>> {
-    await this.validateUserRegistrationRequest(userDto);
+  async create(
+    userDto: UserDto,
+    transaction?: EntityManager,
+  ): Promise<PublicUser> {
+    await this.validateUserRegistrationRequest(userDto, transaction);
 
     const user = userDto.createUser();
     user.password = RsaManager.encrypt(user.password);
-    const saved = await this.userRepository.save(user);
-    const { password: _, ...result } = saved;
-    return result;
+
+    return this.toPublicUser(await this.save(user, transaction));
   }
 
-  private async validateUserRegistrationRequest(userDto: UserDto): Promise<void> {
-    const errors: string[] = [];
+  async updateUser(
+    id: number,
+    userDto: UserDto,
+    rowversion: number,
+    transaction?: EntityManager,
+  ): Promise<PublicUser> {
+    await this.assertUsernameUnique(userDto.username, transaction, id);
+    await this.assertEmailUnique(userDto.email, transaction, id);
 
-    if (!userDto.username || userDto.username.trim().length === 0) {
-      errors.push('username is required');
-    } else if (userDto.username.length > 25) {
-      errors.push('username must not exceed 25 characters');
-    } else {
-      const existingUsername = await this.userRepository.findOneBy({
-        username: userDto.username,
-      });
-      if (existingUsername) {
-        errors.push('username already exists');
-      }
+    const user: User = userDto.createUser();
+    user.password = RsaManager.encrypt(user.password);
+
+    return this.toPublicUser(
+      await super.update(id, user, rowversion, 'update', transaction),
+    );
+  }
+
+  async delete(id: number, transaction?: EntityManager): Promise<void> {
+    await super.delete(id, transaction);
+  }
+
+  async login(username: string, password: string): Promise<LoginResult> {
+    const user = await this.getRepository().findOneBy({ username });
+
+    if (user == null) {
+      throw new FailedLoginException();
     }
 
-    if (!userDto.password || userDto.password.trim().length === 0) {
-      errors.push('password is required');
+    if (this.resolveStoredPassword(user.password) !== password) {
+      throw new FailedLoginException();
     }
 
-    if (!userDto.email || userDto.email.trim().length === 0) {
-      errors.push('email is required');
-    } else {
-      const existingEmail = await this.userRepository.findOneBy({
-        email: userDto.email,
-      });
-      if (existingEmail) {
-        errors.push('email already exists');
-      }
-    }
+    const token = jwt.sign(
+      { username: user.username, userId: user.id },
+      RsaManager.getPrivateKey(),
+      { algorithm: 'RS256', expiresIn: TOKEN_LIFETIME },
+    );
+    const decoded = jwt.decode(token) as { exp: number };
 
-    if (errors.length > 0) {
-      throw new BadRequestException(errors.join('; '));
-    }
+    return {
+      username: user.username,
+      jwtToken: token,
+      validUntil: new Date(decoded.exp * 1000).toISOString(),
+    };
   }
 
   verifyToken(token: string): { valid: boolean } {
     try {
-      jwt.verify(token, RsaManager.getPublicKey(), {
-        algorithms: ['RS256'],
-      });
-      return { valid: true };
+      jwt.verify(token, RsaManager.getPublicKey(), { algorithms: ['RS256'] });
     } catch {
-      throw new UnauthorizedException('Invalid or expired token');
+      throw new SessionTokenNotValidException();
     }
+
+    return { valid: true };
   }
 
-  async login(
-    username: string,
-    password: string,
-  ): Promise<{ username: string; jwtToken: string; validUntil: string }> {
-    const user = await this.userRepository.findOneBy({ username });
+  protected override getReadableColumnName(columnName: string): string {
+    const columnMapping: Record<string, string> = {
+      username: 'Username',
+      password: 'Password',
+      email: 'Email',
+    };
 
-    if (user == null) {
-      throw new UnauthorizedException('Invalid username or password');
-    }
+    return columnMapping[columnName] ?? columnName;
+  }
 
-    let storedPassword: string;
+  private toPublicUser(user: User): PublicUser {
+    const publicUser = { ...user };
+    delete publicUser.password;
+
+    return publicUser;
+  }
+
+  private resolveStoredPassword(storedPassword: string): string {
     try {
-      storedPassword = RsaManager.decrypt(user.password);
+      return RsaManager.decrypt(storedPassword);
     } catch {
-      storedPassword = user.password;
+      return storedPassword;
     }
-
-    if (storedPassword !== password) {
-      throw new UnauthorizedException('Invalid username or password');
-    }
-
-    const token = jwt.sign(
-      { username: user.username },
-      RsaManager.getPrivateKey(),
-      { algorithm: 'RS256', expiresIn: '24h' },
-    );
-
-    const decoded = jwt.decode(token, { complete: true }) as any;
-    const validUntil = new Date(decoded.payload.exp * 1000).toISOString();
-
-    return { username: user.username, jwtToken: token, validUntil };
   }
 
-  @UseInterceptors(TransactionInterceptor)
-  async update(id: number, userDto: UserDto): Promise<User> {
-    const existingUser = await this.userRepository.findOneBy({ id });
-
-    if (existingUser == null) {
-      throw new ResourceNotFoundException(`${User.name} with ID : ${id}`);
+  private async validateUserRegistrationRequest(
+    userDto: UserDto,
+    transaction?: EntityManager,
+  ): Promise<void> {
+    if (userDto.username.length > USERNAME_MAX_LENGTH) {
+      throw new RecordValidationException(
+        `username must not exceed ${USERNAME_MAX_LENGTH} characters`,
+      );
     }
 
-    return this.userRepository.save({
-      ...existingUser,
-      ...userDto,
+    await this.assertUsernameUnique(userDto.username, transaction);
+    await this.assertEmailUnique(userDto.email, transaction);
+  }
+
+  private async assertUsernameUnique(
+    username: string,
+    transaction?: EntityManager,
+    excludedUserId?: number,
+  ): Promise<void> {
+    const existingUser = await this.getRepository(transaction).findOne({
+      where: { username },
     });
+
+    if (existingUser != null && existingUser.id !== excludedUserId) {
+      throw new EntityAlreadyExistException('username', 'User');
+    }
   }
 
-  async delete(id: number) {
-    await this.userRepository.delete({ id });
+  private async assertEmailUnique(
+    email: string,
+    transaction?: EntityManager,
+    excludedUserId?: number,
+  ): Promise<void> {
+    const existingUser = await this.getRepository(transaction).findOne({
+      where: { email },
+    });
+
+    if (existingUser != null && existingUser.id !== excludedUserId) {
+      throw new EntityAlreadyExistException('email', 'User');
+    }
   }
 }

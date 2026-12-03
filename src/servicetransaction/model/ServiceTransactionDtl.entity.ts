@@ -14,39 +14,40 @@ export class ServiceTransactionDtl {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @ManyToOne((type) => ServiceTransaction)
+  @ManyToOne(() => ServiceTransaction)
   @JoinColumn({ name: 'transaction_id' })
   serviceTransaction: ServiceTransaction;
+
+  @Column({ name: 'transaction_id', type: 'bigint' })
+  transactionId: number;
 
   @Column({ name: 'item_name' })
   itemName: string;
 
-  @Column({ name: 'symptom' })
-  symptom: string;
+  @Column({ name: 'symptom', nullable: true })
+  symptom: string | null;
 
-  @Column({ name: 'breakdown' })
-  breakdown: string;
+  @Column({ name: 'breakdown', nullable: true })
+  breakdown: string | null;
 
-  @Column({ name: 'solution' })
-  solution: string;
+  @Column({ name: 'solution', nullable: true })
+  solution: string | null;
 
-  @Column({ name: 'price' })
-  price: number;
+  @Column({
+    name: 'price',
+    type: 'decimal',
+    precision: 22,
+    scale: 6,
+    nullable: true,
+  })
+  price: number | null;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @Column({ name: 'rowversion', default: 1 })
+  rowversion: number;
+
+  @CreateDateColumn({ name: 'created_at', default: () => 'NOW()' })
   createdAt: Date;
 
   @UpdateDateColumn({ name: 'updated_at' })
   updatedAt: Date;
-
-  ServiceTransactionDtl(body: {
-    description: string;
-    item_name: string;
-    price: number;
-    quantity: number;
-  }) {
-    this.solution = body.description;
-    this.itemName = body.item_name;
-    this.price = body.price;
-  }
 }

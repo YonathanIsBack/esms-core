@@ -1,72 +1,93 @@
-import { Injectable, UseInterceptors } from '@nestjs/common';
-import { TransactionInterceptor } from 'src/config/TransactionInterceptor';
-import { ResourceNotFoundException } from 'src/exception/ResourceNotFoundException';
-import { ILike } from 'typeorm';
-import { CustomerRepository } from './CustomerRepository';
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { EntityManager, Like, Repository } from 'typeorm';
+import {
+  BaseService,
+  PaginatedResult,
+  PaginationOptions,
+} from 'src/core/BaseService';
+import { EntityAlreadyExistException } from 'src/core/exception/EntityAlreadyExistException';
 import { Customer } from './model/Customer.entity';
 import { CustomerDto } from './model/CustomerDto';
 
 @Injectable()
-export class CustomerService {
-  constructor(private readonly customerRepository: CustomerRepository) {}
-
-  async findAll(): Promise<Customer[]> {
-    const customers = await this.customerRepository.find();
-
-    return customers;
+export class CustomerService extends BaseService<Customer> {
+  constructor(@InjectRepository(Customer) repository: Repository<Customer>) {
+    super(Customer, repository, 'Customer');
   }
 
-  async findByCustomerName(customerName: string): Promise<Customer> {
-    const customer = await this.customerRepository.findOneBy({
-      customerName: ILike(`%${customerName}%`),
-    });
+  async getAll(
+    options: PaginationOptions = {},
+    transaction?: EntityManager,
+  ): Promise<PaginatedResult<Customer>> {
+    return this.findAllPaginated(options, transaction);
+  }
 
-    if (customer == null) {
-      throw new ResourceNotFoundException(Customer.name);
+  protected override buildSearchWhereClause(
+    searchParam: string | undefined,
+  ): Record<string, unknown> | undefined {
+    if (searchParam == null || searchParam === '') {
+      return undefined;
     }
 
-    return customer;
+    return { customerName: Like(`%${searchParam}%`) };
   }
 
-  async findBy(options: object): Promise<Customer> {
-    const customer = await this.customerRepository.findOneBy(options);
+  async create(
+    customerDto: CustomerDto,
+    transaction?: EntityManager,
+  ): Promise<Customer> {
+    await this.assertCustomerNameUnique(customerDto.customerName, transaction);
 
-    if (customer == null) {
-      throw new ResourceNotFoundException(Customer.name);
-    }
-
-    return customer;
+    return this.save(customerDto.createCustomer(), transaction);
   }
 
-  @UseInterceptors(TransactionInterceptor)
-  create(customerDto: CustomerDto): Promise<Customer> {
-    const customer = customerDto.createCustomer();
-
-    return this.customerRepository.save(customer);
-  }
-
-  @UseInterceptors(TransactionInterceptor)
   async update(
     customerId: number,
     customerDto: CustomerDto,
+    rowversion: number,
+    transaction?: EntityManager,
   ): Promise<Customer> {
-    const existingCustomer = await this.customerRepository.findOneBy({
-      id: customerId,
-    });
+    await this.assertCustomerNameUnique(
+      customerDto.customerName,
+      transaction,
+      customerId,
+    );
 
-    if (existingCustomer == null) {
-      throw new ResourceNotFoundException(
-        `${Customer.name} with ID : ${customerId}`,
-      );
-    }
-
-    return this.customerRepository.save({
-      ...existingCustomer,
-      ...customerDto,
-    });
+    return super.update(
+      customerId,
+      customerDto.createCustomer(),
+      rowversion,
+      'update',
+      transaction,
+    );
   }
 
-  async delete(customerId: number) {
-    await this.customerRepository.delete({id: customerId});
+  protected override getReadableColumnName(columnName: string): string {
+    const columnMapping: Record<string, string> = {
+      customerName: 'Customer Name',
+      customerPhone: 'Customer Phone',
+      customerAddress: 'Customer Address',
+      rowversion: 'Rowversion',
+    };
+
+    return columnMapping[columnName] ?? columnName;
+  }
+
+  private async assertCustomerNameUnique(
+    customerName: string,
+    transaction?: EntityManager,
+    excludedCustomerId?: number,
+  ): Promise<void> {
+    const existingCustomer = await this.getRepository(transaction).findOne({
+      where: { customerName },
+    });
+
+    if (
+      existingCustomer != null &&
+      existingCustomer.id !== excludedCustomerId
+    ) {
+      throw new EntityAlreadyExistException('name', 'Customer');
+    }
   }
 }

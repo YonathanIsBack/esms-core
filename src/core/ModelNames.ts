@@ -1,0 +1,11 @@
+export const MODEL_NAMES: Record<string, string> = {
+  customer_tbl: 'Customer',
+  service_transaction_tbl: 'Service Transaction',
+  service_transaction_dtl_tbl: 'Service Transaction Detail',
+  service_transaction_dtl_photo_tbl: 'Service Transaction Detail Photo',
+  user_tbl: 'User',
+};
+
+export function getModelName(tableName: string): string {
+  return MODEL_NAMES[tableName] ?? tableName;
+}

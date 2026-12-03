@@ -1,17 +1,18 @@
-import { ConfigModule, ConfigService } from '@nestjs/config/dist';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 const DatabaseConnection = TypeOrmModule.forRootAsync({
   imports: [ConfigModule],
   useFactory: (configService: ConfigService) => ({
     type: 'mysql',
-    host: process.env.DATABASE_HOST,
-    port: 3306,
-    username: process.env.DATABASE_USERNAME,
-    password: process.env.DATABASE_PASSWORD,
-    database: process.env.DATABASE_NAME,
+    host: configService.get<string>('DATABASE_HOST'),
+    port: Number(configService.get<string>('DATABASE_PORT') ?? 3306),
+    username: configService.get<string>('DATABASE_USERNAME'),
+    password: configService.get<string>('DATABASE_PASSWORD'),
+    database: configService.get<string>('DATABASE_NAME'),
     entities: [__dirname + '/../**/*.entity.{js,ts}'],
-    logging: true,
+    synchronize: false,
+    logging: configService.get<string>('DATABASE_LOGGING') === 'true',
   }),
   inject: [ConfigService],
 });

@@ -1,14 +1,23 @@
 import { User } from './User.entity';
 
+type UserRequestBody = {
+  username?: string;
+  password?: string;
+  email?: string;
+  rowversion?: number;
+};
+
 export class UserDto {
   username: string;
   password: string;
   email: string;
+  rowversion: number;
 
-  constructor(body: any) {
-    this.username = body.username;
-    this.password = body.password;
-    this.email = body.email;
+  constructor(body: UserRequestBody) {
+    this.username = body.username ?? '';
+    this.password = body.password ?? '';
+    this.email = body.email ?? '';
+    this.rowversion = body.rowversion ?? 0;
   }
 
   createUser(): User {

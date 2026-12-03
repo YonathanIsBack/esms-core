@@ -1,123 +1,230 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ServiceTransactionRepository } from './ServiceTransactionRepository';
+import { EntityManager, Like, Repository } from 'typeorm';
 import {
-  ServiceTransaction,
-  ServiceTransactionOperation,
-  ServiceTransactionStatus,
-} from './model/ServiceTransaction.entity';
-import { ServiceTransactionRequestDto } from './model/request/ServiceTransactionRequestDto';
+  BaseService,
+  Operation,
+  PaginatedResult,
+  PaginationOptions,
+  compareRowVersion,
+} from 'src/core/BaseService';
+import { EntityNotFoundException } from 'src/core/exception/EntityNotFoundException';
+import { NoOperationFoundException } from 'src/core/exception/NoOperationFoundException';
+import { OperationConditionUnsatisfiedException } from 'src/core/exception/OperationConditionUnsatisfiedException';
+import { withAuditSource } from 'src/core/RequestContext';
+import { ServiceTransactionAction } from 'src/constant/action/ServiceTransaction';
+import { ServiceTransactionStatus } from 'src/constant/status/ServiceTransaction';
 import { CustomerService } from 'src/customer/CustomerService';
+import { ServiceTransaction } from './model/ServiceTransaction.entity';
+import { ServiceTransactionRequestDto } from './model/request/ServiceTransactionRequestDto';
 import { ServiceTransactionDtlService } from './ServiceTransactionDtlService';
-import { NoOperationFound } from 'src/exception/NoOperationFound';
-import { ResourceNotFoundException } from 'src/exception/ResourceNotFoundException';
-import { OperationConditionUnsatisfied } from 'src/exception/OperationConditionUnsatisfied';
 
-enum status {
-  CREATED = 'CREATED',
-}
-
-const OPERATIONS = {
-  CREATED: [
-    {
-      operationName: 'pay',
-      displayName: 'Pay',
-    },
+const OPERATIONS_BY_STATUS: Record<string, Operation[]> = {
+  [ServiceTransactionStatus.CREATED]: [
+    { operationName: ServiceTransactionAction.PAY, displayName: 'Pay' },
   ],
-  PAID: [],
+  [ServiceTransactionStatus.PAID]: [],
 };
 
 @Injectable()
-export class ServiceTransactionService {
+export class ServiceTransactionService extends BaseService<ServiceTransaction> {
   constructor(
     @InjectRepository(ServiceTransaction)
-    private readonly serviceTransactionRepository: ServiceTransactionRepository,
+    repository: Repository<ServiceTransaction>,
     private readonly customerService: CustomerService,
     private readonly serviceTransactionDtlService: ServiceTransactionDtlService,
-  ) {}
+  ) {
+    super(ServiceTransaction, repository, 'Service Transaction');
+  }
 
-  async findByCode(transactionCode: string) {
-    const transaction = await this.serviceTransactionRepository.findOne({
+  async findByCode(
+    transactionCode: string,
+    transaction?: EntityManager,
+  ): Promise<ServiceTransaction> {
+    const record = await this.getRepository(transaction).findOne({
       where: { transactionCode },
       relations: { customer: true, serviceTransactionDtls: true },
     });
 
-    return transaction;
-  }
-
-  async fetchOperations(transactionCode: string) {
-    const serviceTransaction =
-      await this.serviceTransactionRepository.findOneBy({ transactionCode });
-
-    if (serviceTransaction == null) {
-      throw new ResourceNotFoundException(ServiceTransaction.name);
+    if (record == null) {
+      throw new EntityNotFoundException('Service Transaction');
     }
 
-    return OPERATIONS[serviceTransaction.status] ?? [];
+    return record;
   }
 
-  async findAll() {
-    const transactions = await this.serviceTransactionRepository.find({
-      relations: { customer: true },
-      order: { transactionDate: 'DESC' },
-    });
-
-    return transactions;
+  async getAll(
+    options: PaginationOptions = {},
+    transaction?: EntityManager,
+  ): Promise<PaginatedResult<ServiceTransaction>> {
+    return this.findAllPaginated(options, transaction);
   }
 
-  async create(serviceTransactionRequestDto: ServiceTransactionRequestDto) {
-    const customer = await this.customerService.findBy({
-      id: serviceTransactionRequestDto.customerId,
-    });
+  protected override buildListRelations(): string[] {
+    return ['customer', 'serviceTransactionDtls'];
+  }
 
-    const transactionCode = this.generateTransactionCode();
-    const serviceTransaction = await this.serviceTransactionRepository.save({
-      ...serviceTransactionRequestDto,
-      customer,
-      status: status.CREATED,
+  async fetchOperations(
+    transactionCode: string,
+    transaction?: EntityManager,
+  ): Promise<Operation[]> {
+    const record = await this.getTransactionByCode(
       transactionCode,
-    });
-
-    await this.serviceTransactionDtlService.saveBulk(
-      serviceTransactionRequestDto.detail,
-      serviceTransaction,
+      transaction,
     );
 
-    return serviceTransaction;
+    return this.buildOperations(record);
+  }
+
+  async create(
+    requestDto: ServiceTransactionRequestDto,
+    transaction?: EntityManager,
+  ): Promise<ServiceTransaction> {
+    const customer = await this.customerService.getOneById(
+      requestDto.customerId,
+      transaction,
+    );
+
+    const savedTransaction = await this.save(
+      {
+        transactionCode: this.generateTransactionCode(),
+        customerId: customer.id,
+        transactionDate: new Date(requestDto.transactionDate),
+        status: ServiceTransactionStatus.CREATED,
+        totalPayment: this.calculateTotalPayment(requestDto),
+      },
+      transaction,
+    );
+
+    await withAuditSource(this.buildAuditSource(savedTransaction.id), () =>
+      this.serviceTransactionDtlService.saveBulk(
+        requestDto.detail,
+        savedTransaction.id,
+        transaction,
+      ),
+    );
+
+    return this.findByCode(savedTransaction.transactionCode, transaction);
+  }
+
+  async operation(
+    operationName: string,
+    transactionCode: string,
+    additionalInformation: Record<string, unknown>,
+    transaction?: EntityManager,
+  ): Promise<void> {
+    const record = await this.getTransactionByCode(
+      transactionCode,
+      transaction,
+    );
+    const availableOperations = this.buildOperations(record);
+
+    if (
+      !availableOperations.some(
+        (operation) => operation.operationName === operationName,
+      )
+    ) {
+      throw new NoOperationFoundException(operationName);
+    }
+
+    compareRowVersion(
+      record.rowversion,
+      additionalInformation.rowversion as number,
+    );
+
+    switch (operationName) {
+      case ServiceTransactionAction.PAY:
+        await this.pay(record, additionalInformation, transaction);
+        return;
+      default:
+        throw new NoOperationFoundException(operationName);
+    }
+  }
+
+  private async pay(
+    record: ServiceTransaction,
+    additionalInformation: Record<string, unknown>,
+    transaction?: EntityManager,
+  ): Promise<void> {
+    if (record.status !== ServiceTransactionStatus.CREATED) {
+      throw new OperationConditionUnsatisfiedException(
+        'Transaction status is not CREATED',
+      );
+    }
+
+    await this.update(
+      record.id,
+      {
+        status: ServiceTransactionStatus.PAID,
+        paymentDate: new Date(),
+        proofOfPayment:
+          (additionalInformation.proofOfPayment as Buffer) ?? null,
+      },
+      record.rowversion,
+      ServiceTransactionAction.PAY,
+      transaction,
+    );
+  }
+
+  protected override buildSearchWhereClause(
+    searchParam: string | undefined,
+    options: PaginationOptions,
+  ): Record<string, unknown> | undefined {
+    const statusFilter =
+      options.status == null ? {} : { status: options.status as string };
+
+    if (searchParam == null || searchParam === '') {
+      return Object.keys(statusFilter).length === 0 ? undefined : statusFilter;
+    }
+
+    return { transactionCode: Like(`%${searchParam}%`), ...statusFilter };
+  }
+
+  protected override buildOperations(record: ServiceTransaction): Operation[] {
+    return OPERATIONS_BY_STATUS[record.status] ?? [];
+  }
+
+  protected override getReadableColumnName(columnName: string): string {
+    const columnMapping: Record<string, string> = {
+      transactionCode: 'Transaction Code',
+      transactionDate: 'Transaction Date',
+      status: 'Status',
+      finishedDate: 'Finished Date',
+      invoiceDate: 'Invoice Date',
+      paymentDate: 'Payment Date',
+      totalPayment: 'Total Payment',
+      customerId: 'Customer',
+    };
+
+    return columnMapping[columnName] ?? columnName;
+  }
+
+  private async getTransactionByCode(
+    transactionCode: string,
+    transaction?: EntityManager,
+  ): Promise<ServiceTransaction> {
+    const record = await this.getRepository(transaction).findOne({
+      where: { transactionCode },
+      relations: { customer: true, serviceTransactionDtls: true },
+    });
+
+    if (record == null) {
+      throw new EntityNotFoundException('Service Transaction');
+    }
+
+    return record;
   }
 
   private generateTransactionCode(): string {
-    return new Date().getTime().toString();
+    return Date.now().toString();
   }
 
-  async processTransaction(
-    operationName: string,
-    transactionCode: string,
-    operation: object,
-  ) {
-    const serviceTransaction =
-      await this.serviceTransactionRepository.findOneBy({
-        transactionCode,
-      });
-
-    if (serviceTransaction == null) {
-      throw new ResourceNotFoundException(ServiceTransaction.name);
-    }
-
-    if (operationName == ServiceTransactionOperation.PAY) {
-      await this.pay(serviceTransaction, operation);
-      return;
-    }
-
-    throw new NoOperationFound(operationName);
-  }
-
-  async pay(serviceTransaction: ServiceTransaction, operation: object) {
-    if (serviceTransaction.status != ServiceTransactionStatus.CREATED) {
-      throw new OperationConditionUnsatisfied("Transaction status is not CREATED");
-    }
-
-    serviceTransaction.pay();
-    await this.serviceTransactionRepository.save(serviceTransaction);
+  private calculateTotalPayment(
+    requestDto: ServiceTransactionRequestDto,
+  ): number {
+    return requestDto.detail.reduce(
+      (total, detail) => total + (Number(detail.price) || 0),
+      0,
+    );
   }
 }

@@ -1,47 +1,57 @@
-import { Body, Controller, Get, Header, HttpException, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Param,
+  Post,
+  Req,
+  UseInterceptors,
+} from '@nestjs/common';
+import type { Request } from 'express';
 import dayjs from 'dayjs';
-import { ResourceNotFoundException } from 'src/exception/ResourceNotFoundException';
-import { GenericResponse } from 'src/util/response/GenericResponse';
-import { ServiceTransactionService } from './ServiceTransactionService';
-import { ServiceTransactionRequestDto } from './model/request/ServiceTransactionRequestDto';
+import { BaseController } from 'src/core/BaseController';
+import { TransactionInterceptor } from 'src/core/TransactionInterceptor';
+import {
+  ok,
+  okWithBody,
+  createdWithBody,
+  okWithPagination,
+} from 'src/core/responseBuilder';
+import { validateRequiredField } from 'src/core/validations';
 import PlainInvoiceUtil from 'src/util/PlainInvoiceUtil';
+import { ServiceTransaction } from './model/ServiceTransaction.entity';
+import { ServiceTransactionRequestDto } from './model/request/ServiceTransactionRequestDto';
+import { ServiceTransactionService } from './ServiceTransactionService';
+import { Operation } from 'src/core/BaseService';
 
-@Controller()
-export class ServiceTransactionController {
+@Controller('service-transaction')
+export class ServiceTransactionController extends BaseController {
   constructor(
     private readonly serviceTransactionService: ServiceTransactionService,
-  ) {}
-
-  @Get('test')
-  exceptionTest() {
-    throw new HttpException("Yea", 404);
+  ) {
+    super(serviceTransactionService);
   }
 
-  @Get('/service-transaction/operation/:transactionCode')
+  @Get()
+  async getAll(@Req() request: Request): Promise<unknown> {
+    const result = await this.serviceTransactionService.getAll(
+      this.extractPagination(request),
+    );
+
+    return okWithPagination(result.pagination, result.data);
+  }
+
+  @Get(':transactionCode/operation')
   async fetchOperations(
     @Param('transactionCode') transactionCode: string,
-  ): Promise<GenericResponse> {
-    const operations =
-      await this.serviceTransactionService.fetchOperations(transactionCode);
-    return GenericResponse.okWithBody(operations);
+  ): Promise<unknown> {
+    return okWithBody(
+      await this.serviceTransactionService.fetchOperations(transactionCode),
+    );
   }
 
-  @Get('/service-transaction/:transactionCode')
-  async findByCode(
-    @Param('transactionCode') transactionCode: string,
-  ): Promise<GenericResponse> {
-    const transaction =
-      await this.serviceTransactionService.findByCode(transactionCode);
-
-    if (transaction == null)
-      throw new ResourceNotFoundException(
-        `Transaction with code ${transactionCode} `,
-      );
-
-    return GenericResponse.okWithBody(this.buildTransaction(transaction));
-  }
-
-  @Get('/service-transaction/:transactionCode/invoice/plain')
+  @Get(':transactionCode/invoice/plain')
   @Header('Content-Type', 'text/plain')
   async invoicePlainText(
     @Param('transactionCode') transactionCode: string,
@@ -49,87 +59,88 @@ export class ServiceTransactionController {
     const transaction =
       await this.serviceTransactionService.findByCode(transactionCode);
 
-    if (transaction == null)
-      throw new ResourceNotFoundException(
-        `Transaction with code ${transactionCode} `,
-      );
-
     return PlainInvoiceUtil.buildPlainInvoice(transaction);
   }
 
-  @Get('/service-transaction')
-  async fetchAll(): Promise<GenericResponse> {
-    const transaction = await this.serviceTransactionService.findAll();
+  @Get(':transactionCode/audit-trail')
+  async getAuditTrailByCode(
+    @Param('transactionCode') transactionCode: string,
+  ): Promise<unknown> {
+    const transaction =
+      await this.serviceTransactionService.findByCode(transactionCode);
 
-    return GenericResponse.okWithBody(
-      transaction.map((transaction) => ({
-        id: transaction.transactionCode,
-        customerName: transaction.customer?.customerName,
-        transactionDate: dayjs(transaction.transactionDate).format(
-          'DD-MM-YYYY',
-        ),
-      })),
+    return okWithBody(
+      await this.serviceTransactionService.getAuditTrails(transaction.id),
     );
   }
 
-  @Post('/service-transaction')
-  async createServiceTransaction(
+  @Get(':transactionCode')
+  async findByCode(
+    @Param('transactionCode') transactionCode: string,
+  ): Promise<unknown> {
+    const transaction =
+      await this.serviceTransactionService.findByCode(transactionCode);
+
+    return okWithBody(this.buildTransaction(transaction));
+  }
+
+  @Post()
+  @UseInterceptors(TransactionInterceptor)
+  async create(
     @Body()
     requestBody: {
-      customer_id: string;
+      customer_id: number;
       transaction_date: string;
       transaction_detail: [];
     },
-  ): Promise<GenericResponse> {
-    const serviceTransactionRequestDto = new ServiceTransactionRequestDto(
-      requestBody,
+  ): Promise<unknown> {
+    validateRequiredField('Customer', requestBody.customer_id);
+    validateRequiredField('Transaction Date', requestBody.transaction_date);
+
+    const transaction = await this.serviceTransactionService.create(
+      new ServiceTransactionRequestDto(requestBody),
     );
 
-    const serviceTransaction = await this.serviceTransactionService.create(
-      serviceTransactionRequestDto,
-    );
-
-    return GenericResponse.okWithBody(serviceTransaction);
+    return createdWithBody(this.buildTransaction(transaction));
   }
 
-  @Post('/service-transaction/operation/:transactionCode')
-  async operateServiceTransaction(
+  @Post(':transactionCode/operation')
+  async operate(
     @Param('transactionCode') transactionCode: string,
     @Body()
-    requestBody: {
-      operationName: string;
-      operation: object;
-    },
-  ) {
-    const { operationName, operation } = requestBody;
-    await this.serviceTransactionService.processTransaction(
-      operationName,
+    requestBody: { operationName: string; operation: Record<string, unknown> },
+  ): Promise<unknown> {
+    validateRequiredField('Operation Name', requestBody.operationName);
+
+    await this.serviceTransactionService.operation(
+      requestBody.operationName,
       transactionCode,
-      operation,
+      requestBody.operation ?? {},
     );
 
-    return GenericResponse.ok();
+    return ok();
   }
 
-  private buildTransaction(transaction) {
+  private buildTransaction(transaction: ServiceTransaction) {
+    const details = transaction.serviceTransactionDtls ?? [];
+
     return {
       transaction_code: transaction.transactionCode,
-      customer_name: transaction.customer.customerName,
-      customer_phone: transaction.customer.customerPhone,
+      customer_name: transaction.customer?.customerName,
+      customer_phone: transaction.customer?.customerPhone,
       status: transaction.status,
       transaction_date: dayjs(transaction.transactionDate).format('DD-MM-YYYY'),
-      total_price: transaction.serviceTransactionDtls.reduce(
-        (tempSum, serviceTransactionDtl) =>
-          serviceTransactionDtl.price + tempSum,
+      total_price: details.reduce(
+        (total, detail) => Number(detail.price ?? 0) + total,
         0,
       ),
-      transaction_dtls: transaction.serviceTransactionDtls.map(
-        (serviceTransactionDtl) => ({
-          item_name: serviceTransactionDtl.itemName,
-          solution: serviceTransactionDtl.solution,
-          price: serviceTransactionDtl.price,
-        }),
-      ),
+      transaction_dtls: details.map((detail) => ({
+        item_name: detail.itemName,
+        solution: detail.solution,
+        price: detail.price,
+      })),
     };
   }
 }
+
+export type { Operation };

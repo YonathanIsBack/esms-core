@@ -6,17 +6,16 @@
   "license": "MIT",
   "scripts": {
     "build": "nest build",
-    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
+    "format": "prettier --write \"src/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
+    "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
+    "check": "node -r ts-node/register src/core/base-service.check.ts",
+    "migrate": "node database/migrate.js",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
-    "test": "jest",
-    "test:watch": "jest --watch",
-    "test:cov": "jest --coverage",
-    "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/jest/bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test": "node -r ts-node/register src/core/base-service.check.ts"
   },
   "engines": {
     "npm": ">=10.0.0",
@@ -31,6 +30,8 @@
     "dayjs": "^1.11.18",
     "jsonwebtoken": "^9.0.3",
     "mysql2": "^3.15.1",
+    "pino": "^10.4.0",
+    "pino-roll": "^4.0.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "typeorm": "^0.3.27"

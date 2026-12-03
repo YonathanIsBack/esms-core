@@ -1,4 +1,4 @@
-import { ServiceTransactionDetailDto } from "src/types/ServiceTransactionDetailDto";
+import { ServiceTransactionDetailDto } from 'src/types/ServiceTransactionDetailDto';
 
 type TransactionDetailDto = {
   description: string;
@@ -7,16 +7,16 @@ type TransactionDetailDto = {
 };
 
 export class ServiceTransactionRequestDto {
-  public customerId: string;
+  public customerId: number;
   public transactionDate: string;
   public detail: ServiceTransactionDetailDto[];
 
   constructor(body: {
-    customer_id: string;
+    customer_id: number;
     transaction_date: string;
     transaction_detail: TransactionDetailDto[];
   }) {
-    this.customerId = body.customer_id;
+    this.customerId = Number(body.customer_id);
     this.transactionDate = body.transaction_date;
     this.detail = body.transaction_detail.map((detail) => ({
       solution: detail.description,

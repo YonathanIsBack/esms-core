@@ -1,59 +1,86 @@
-import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
-import { GenericResponse } from 'src/util/response/GenericResponse';
-import { CustomerService } from './CustomerService';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Put,
+  Req,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { BaseController } from 'src/core/BaseController';
+import { PaginatedResult } from 'src/core/BaseService';
+import { validateRequiredField } from 'src/core/validations';
+import {
+  createdWithBody,
+  ok,
+  okWithBody,
+  okWithPagination,
+} from 'src/core/responseBuilder';
+import { Customer } from './model/Customer.entity';
 import { CustomerDto } from './model/CustomerDto';
+import { CustomerService } from './CustomerService';
 
-@Controller()
-export class CustomerController {
-  constructor(private readonly customerService: CustomerService) {}
-
-  @Get('/customer')
-  async getAll(): Promise<GenericResponse> {
-    const customers = await this.customerService.findAll();
-
-    return GenericResponse.okWithBody(customers);
+@Controller('customer')
+export class CustomerController extends BaseController {
+  constructor(private readonly customerService: CustomerService) {
+    super(customerService);
   }
 
-  @Get('/customer/:customerName')
-  async getById(
-    @Param('customerName') customerName: string,
-  ): Promise<GenericResponse> {
-    const customer =
-      await this.customerService.findByCustomerName(customerName);
+  @Get()
+  async getAll(@Req() request: Request): Promise<unknown> {
+    const result: PaginatedResult<Customer> = await this.customerService.getAll(
+      this.extractPagination(request),
+    );
 
-    return GenericResponse.okWithBody(customer);
+    return okWithPagination(result.pagination, result.data);
   }
 
-  @Post('/customer')
-  async createCustomer(
-    @Body() customerDto: CustomerDto,
-  ): Promise<GenericResponse> {
+  @Get(':customerId')
+  async getOne(@Param('customerId') customerId: number): Promise<unknown> {
+    const customer = await this.customerService.getOneById(customerId);
+
+    return okWithBody(customer);
+  }
+
+  @Get(':customerId/audit-trail')
+  async getAuditTrail(@Req() request: Request): Promise<unknown> {
+    return okWithBody(await this.getAuditTrails(request));
+  }
+
+  @Post()
+  async create(@Body() customerDto: CustomerDto): Promise<unknown> {
+    validateRequiredField('Customer Name', customerDto.customerName);
+
     const customer = await this.customerService.create(
       new CustomerDto(customerDto),
     );
 
-    return GenericResponse.okWithBody(customer);
+    return createdWithBody(customer);
   }
 
-  @Put('/customer/:customerId')
-  async updateCustomer(
+  @Put(':customerId')
+  async update(
     @Body() customerDto: CustomerDto,
     @Param('customerId') customerId: number,
-  ): Promise<GenericResponse> {
-    const updatedCustomer = await this.customerService.update(
+    @Body('rowversion') rowversion: number,
+  ): Promise<unknown> {
+    validateRequiredField('Customer Name', customerDto.customerName);
+
+    const customer = await this.customerService.update(
       customerId,
       new CustomerDto(customerDto),
+      rowversion,
     );
 
-    return GenericResponse.okWithBody(updatedCustomer);
+    return okWithBody(customer);
   }
 
-  @Delete('/customer/:customerId')
-  async deleteCustomer(
-    @Param('customerId') customerId: number
-  ): Promise<GenericResponse> {
+  @Delete(':customerId')
+  async delete(@Param('customerId') customerId: number): Promise<unknown> {
     await this.customerService.delete(customerId);
 
-    return GenericResponse.ok();
+    return ok();
   }
 }
