@@ -85,7 +85,7 @@ export class CustomerService extends BaseService<Customer> {
 
     if (
       existingCustomer != null &&
-      existingCustomer.id !== excludedCustomerId
+      Number(existingCustomer.id) !== Number(excludedCustomerId)
     ) {
       throw new EntityAlreadyExistException('name', 'Customer');
     }

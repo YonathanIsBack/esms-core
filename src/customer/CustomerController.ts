@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseIntPipe,
   Post,
   Put,
   Req,
@@ -38,7 +39,7 @@ export class CustomerController extends BaseController {
   }
 
   @Get(':customerId')
-  async getOne(@Param('customerId') customerId: number): Promise<unknown> {
+  async getOne(@Param('customerId', ParseIntPipe) customerId: number): Promise<unknown> {
     const customer = await this.customerService.getOneById(customerId);
 
     return okWithBody(customer);
@@ -63,7 +64,7 @@ export class CustomerController extends BaseController {
   @Put(':customerId')
   async update(
     @Body() customerDto: CustomerDto,
-    @Param('customerId') customerId: number,
+    @Param('customerId', ParseIntPipe) customerId: number,
     @Body('rowversion') rowversion: number,
   ): Promise<unknown> {
     validateRequiredField('Customer Name', customerDto.customerName);
@@ -78,7 +79,7 @@ export class CustomerController extends BaseController {
   }
 
   @Delete(':customerId')
-  async delete(@Param('customerId') customerId: number): Promise<unknown> {
+  async delete(@Param('customerId', ParseIntPipe) customerId: number): Promise<unknown> {
     await this.customerService.delete(customerId);
 
     return ok();

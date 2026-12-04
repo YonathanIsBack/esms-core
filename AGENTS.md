@@ -23,7 +23,7 @@ Two documents accompany this file:
 - `src/servicetransaction` — lifecycle-resource reference
 - `src/user` — auth
 - `src/types`, `src/util` — shared DTO shapes and helpers
-- `database` — `create-table.sql`, `migrate.js`, `migration/*.sql`
+- `database` — `create-table.sql` (schema source of truth)
 
 ## Entry Point
 `src/main.ts` creates the app from `AppModule`, installs `requestContextMiddleware` (`AsyncLocalStorage` store) and the global `HttpExceptionFilter`, then listens on `SERVER_PORT`. `src/app.module.ts` imports `ConfigModule`, `DatabaseConnection` and the three domain modules, and registers `AuthGuard` as `APP_GUARD`.
@@ -57,7 +57,7 @@ Provided:
 - `save(data, transaction?)` — inserts with `rowversion: 1`, then writes an audit entry with action `save`
 - `update(id, data, incomingRowVersion, actionOrTransaction?, transaction?)` — asserts existence, compares `rowversion`, increments it, refreshes `updatedAt`, writes an audit entry
 - `getOneById(id, transaction?)`, `getOne(filter, transaction?)`
-- `delete(id, transaction?)` — translates `ER_ROW_IS_REFERENCED_2` into `RecordIsUsedException`
+- `delete(id, transaction?)` - a foreign-key violation (mysql2 `ER_ROW_IS_REFERENCED_2` / `ER_ROW_IS_REFERENCED`, read from `driverError.code` first, then `error.code`) becomes `RecordIsUsedException`, naming the child table MySQL reports in `sqlMessage`
 - `findAllPaginated(options, transaction?)` — count plus page query, ordered by `createdAt` descending
 - `getOperations(id)`, `buildOperations(record)`
 - `getAuditTrails(recordId)`, `buildAuditTrailExplanation(entry)`
@@ -135,11 +135,12 @@ Sales-style multi-row creates open the transaction on the controller; `ServiceTr
 - Dev: `npm run start:dev`
 - Type check: `npm run typecheck`
 - Base-layer self-check: `npm run check`
-- Migrations: `npm run migrate`
+- Schema: apply `database/create-table.sql` by hand; ask the user before any database change
 - Lint: `npm run lint`
 - Production: `npm run build` then `pm2 start ecosystem.config.js`
 
 ## Rules (DOs and DON'Ts)
+- **DO** propose any live database change to the user and wait for approval before running it.
 - **DO** extend `BaseService` and `BaseController` for new domain resources.
 - **DO** throw the existing exceptions instead of inventing new ones.
 - **DO** pass the `EntityManager` handle down when writing inside a transaction.

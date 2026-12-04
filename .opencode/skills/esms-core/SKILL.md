@@ -278,6 +278,8 @@ Responses come from `src/core/responseBuilder.ts`: `ok`, `okWithBody`, `createdW
 
 `HttpExceptionFilter` maps an exception with a `statusCode` to `<status>` plus `{ code, message }`, and one without to `500`. Everything is logged through `src/core/logger.ts` (pino, daily rotation to `./logs`).
 
+`BaseService.delete` turns a foreign-key violation into `RecordIsUsedException`. Detection reads `driverError.code` first (TypeORM wraps mysql2 errors in `QueryFailedError`), then `error.code`, and accepts `ER_ROW_IS_REFERENCED_2` or `ER_ROW_IS_REFERENCED`. The message names the referencing child table parsed from the driver `sqlMessage`, mapped through `ModelNames`. Any other driver error is rethrown untouched. `src/core/base-service.check.ts` asserts all three branches.
+
 Do not refactor `BaseException.ts`, `HttpExceptionFilter.ts` or `responseBuilder.ts`. Do not add a second response builder.
 
 ## 10. Coding rules

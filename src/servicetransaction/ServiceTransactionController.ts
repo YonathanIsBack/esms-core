@@ -125,6 +125,8 @@ export class ServiceTransactionController extends BaseController {
     const details = transaction.serviceTransactionDtls ?? [];
 
     return {
+      id: transaction.id,
+      rowversion: transaction.rowversion,
       transaction_code: transaction.transactionCode,
       customer_name: transaction.customer?.customerName,
       customer_phone: transaction.customer?.customerPhone,
@@ -139,6 +141,8 @@ export class ServiceTransactionController extends BaseController {
         solution: detail.solution,
         price: detail.price,
       })),
+      created_at: transaction.createdAt,
+      updated_at: transaction.updatedAt,
     };
   }
 }

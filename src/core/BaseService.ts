@@ -162,9 +162,12 @@ export abstract class BaseService<T extends ObjectLiteral> {
       incomingRowVersion,
     );
 
+    const definedData = Object.fromEntries(
+      Object.entries(data).filter(([, value]) => value !== undefined),
+    );
     const updatedRecord = await this.getRepository(writeTransaction).save({
       ...existingRecord,
-      ...data,
+      ...definedData,
       rowversion: (existingRecord as Record<string, number>).rowversion + 1,
       updatedAt: new Date(),
     } as DeepPartial<T>);
@@ -184,7 +187,9 @@ export abstract class BaseService<T extends ObjectLiteral> {
       await this.getRepository(transaction).delete({ id } as never);
     } catch (error) {
       if (isForeignKeyViolation(error)) {
-        throw new RecordIsUsedException(getModelName(this.getTableName()));
+        throw new RecordIsUsedException(
+          getModelName(getReferencingTableName(error) ?? this.getTableName()),
+        );
       }
 
       throw error;
@@ -335,10 +340,47 @@ function formatValue(value: unknown): string {
 }
 
 function isForeignKeyViolation(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code: string }).code === 'ER_ROW_IS_REFERENCED_2'
-  );
+  const code = getDriverCode(error);
+
+  return code === 'ER_ROW_IS_REFERENCED_2' || code === 'ER_ROW_IS_REFERENCED';
+}
+
+function getDriverCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) {
+    return undefined;
+  }
+
+  const driverError = (error as { driverError?: unknown }).driverError;
+
+  if (typeof driverError === 'object' && driverError !== null) {
+    const driverCode = (driverError as { code?: unknown }).code;
+
+    if (typeof driverCode === 'string') {
+      return driverCode;
+    }
+  }
+
+  const code = (error as { code?: unknown }).code;
+
+  return typeof code === 'string' ? code : undefined;
+}
+
+function getReferencingTableName(error: unknown): string | undefined {
+  const driverError =
+    typeof error === 'object' && error !== null
+      ? (error as { driverError?: unknown }).driverError
+      : undefined;
+  const message =
+    typeof driverError === 'object' && driverError !== null
+      ? (driverError as { sqlMessage?: unknown }).sqlMessage
+      : undefined;
+  const text = typeof message === 'string' ? message : undefined;
+
+  if (text == null) {
+    return undefined;
+  }
+
+  const match = /`[^`]+`\.`([^`]+)`/.exec(text);
+
+  return match?.[1];
 }

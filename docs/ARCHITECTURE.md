@@ -14,7 +14,6 @@ Everything in the base layer is framework infrastructure. Domain code never dupl
 ```
 cp .env.example .env          # fill DATABASE_* and SERVER_PORT
 npm install
-npm run migrate               # database/migration/*.sql, idempotent
 npm run start:dev             # nest start --watch
 npm run typecheck             # node node_modules/typescript/bin/tsc --noEmit
 npm run check                 # base-layer self-check, no database needed
@@ -112,7 +111,7 @@ Every domain service extends `BaseService<T>` and calls `super(<Entity>, reposit
 | `update(id, data, incomingRowVersion, action?, transaction?)` | Asserts the row exists, compares `rowversion`, increments it, refreshes `updatedAt`, writes an audit entry |
 | `getOneById(id, transaction?)` | Single row by primary key, `EntityNotFoundException` when absent |
 | `getOne(filter, transaction?)` | Single row by equality filter |
-| `delete(id, transaction?)` | Deletes; a foreign-key violation becomes `RecordIsUsedException` |
+| `delete(id, transaction?)` | Deletes; a foreign-key violation becomes `RecordIsUsedException` naming the referencing child table |
 | `findAllPaginated(options, transaction?)` | Count plus page query, ordered by `createdAt` descending |
 | `getOperations(id)` / `buildOperations(record)` | Which status operations are legal now |
 | `getAuditTrails(recordId)` | Last 10 entries with an explanation |

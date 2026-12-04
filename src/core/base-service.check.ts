@@ -25,6 +25,20 @@ class FakeService extends BaseService<any> {
   }
 }
 
+class DeleteService extends BaseService<any> {
+  constructor(deleteError: unknown) {
+    const repository = {
+      manager: undefined,
+      metadata: { tableName: 'customer_tbl' },
+      delete: () => {
+        throw deleteError;
+      },
+    };
+
+    super({ metadata: { tableName: 'customer_tbl' } } as never, repository as never, 'Customer');
+  }
+}
+
 const service = new FakeService();
 
 assert.doesNotThrow(() => compareRowVersion(3, 3));
@@ -61,4 +75,38 @@ assert.deepStrictEqual(pagination.limit, 5);
 assert.deepStrictEqual(extractPaginationFromQuery({ page: '-1' }).page, 1);
 assert.deepStrictEqual(extractPaginationFromQuery({ limit: 'abc' }).limit, 10);
 
-console.log('core self-check passed');
+const foreignKeyMessage =
+  'Cannot delete or update a parent row: a foreign key constraint fails (`esms`.`service_transaction_tbl`, CONSTRAINT `service_transaction_tbl_FK` FOREIGN KEY (`customer_id`) REFERENCES `customer_tbl` (`id`))';
+const foreignKeyError = Object.assign(new Error(foreignKeyMessage), {
+  name: 'QueryFailedError',
+  code: 'ER_ROW_IS_REFERENCED_2',
+  errno: 1451,
+  driverError: {
+    code: 'ER_ROW_IS_REFERENCED_2',
+    errno: 1451,
+    sqlMessage: foreignKeyMessage,
+  },
+});
+
+async function runDeleteChecks(): Promise<void> {
+  await assert.rejects(
+    new DeleteService(foreignKeyError).delete(1),
+    (error: Error) =>
+      error.message ===
+      'Record is still used by Service Transaction and cannot be deleted',
+  );
+
+  await assert.rejects(
+    new DeleteService({ driverError: { code: 'ER_ROW_IS_REFERENCED_2' } }).delete(1),
+    (error: Error) =>
+      error.message.startsWith('Record is still used by'),
+  );
+
+  await assert.rejects(new DeleteService({ code: 'ER_DUP_ENTRY' }).delete(1), {
+    code: 'ER_DUP_ENTRY',
+  });
+}
+
+runDeleteChecks().then(() => {
+  console.log('core self-check passed');
+});

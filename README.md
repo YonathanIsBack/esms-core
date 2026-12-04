@@ -15,7 +15,6 @@ The base layer in `src/core/` is the reusable part: optimistic concurrency (`row
 ```bash
 cp .env.example .env    # fill DATABASE_* and SERVER_PORT
 npm install
-npm run migrate         # database/migration/*.sql, idempotent
 ```
 
 `.env` keys: `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `DATABASE_LOGGING`, `LOG_LEVEL`, `SERVER_PORT`.
@@ -28,7 +27,6 @@ npm run start:prod   # node dist/main
 npm run build        # nest build
 npm run typecheck    # node node_modules/typescript/bin/tsc --noEmit
 npm run check        # base-layer self-check, no database needed
-npm run migrate      # apply database/migration
 npm run format       # prettier
 npm run lint         # eslint --fix
 ```
@@ -56,7 +54,7 @@ src/config/          TypeORM connection, RSA key manager
 src/customer/        simple resource reference
 src/servicetransaction/  lifecycle resource reference
 src/user/            auth
-database/            schema + migrations
+database/            schema (create-table.sql)
 ```
 
 Full guide: `docs/ARCHITECTURE.md`. Agent guide: `.opencode/skills/esms-core/SKILL.md`.
