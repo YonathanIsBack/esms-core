@@ -11,6 +11,7 @@ import {
 import { EntityNotFoundException } from 'src/core/exception/EntityNotFoundException';
 import { NoOperationFoundException } from 'src/core/exception/NoOperationFoundException';
 import { OperationConditionUnsatisfiedException } from 'src/core/exception/OperationConditionUnsatisfiedException';
+import { RecordValidationException } from 'src/core/exception/RecordValidationException';
 import { withAuditSource } from 'src/core/RequestContext';
 import { ServiceTransactionAction } from 'src/constant/action/ServiceTransaction';
 import { ServiceTransactionStatus } from 'src/constant/status/ServiceTransaction';
@@ -105,6 +106,42 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
     );
 
     return this.findByCode(savedTransaction.transactionCode, transaction);
+  }
+
+  async updateTransaction(
+    transactionCode: string,
+    requestDto: ServiceTransactionRequestDto,
+    incomingRowVersion: number,
+    transaction?: EntityManager,
+  ): Promise<ServiceTransaction> {
+    const record = await this.getTransactionByCode(transactionCode, transaction);
+
+    if (record.status !== ServiceTransactionStatus.CREATED) {
+      throw new RecordValidationException(
+        'Transaction cannot be change because status is no longer CREATED',
+      );
+    }
+
+    await this.update(
+      record.id,
+      {
+        transactionDate: new Date(requestDto.transactionDate),
+        totalPayment: this.calculateTotalPayment(requestDto),
+      },
+      incomingRowVersion,
+      ServiceTransactionAction.EDIT,
+      transaction,
+    );
+
+    await withAuditSource(this.buildAuditSource(record.id), async () => {
+      await this.serviceTransactionDtlService.replaceDetails(
+        record.id,
+        requestDto.detail,
+        transaction,
+      );
+    });
+
+    return this.findByCode(transactionCode, transaction);
   }
 
   async operation(

@@ -6,11 +6,16 @@ import { ServiceTransactionDtlService } from './ServiceTransactionDtlService';
 import { ServiceTransactionService } from './ServiceTransactionService';
 import { ServiceTransaction } from './model/ServiceTransaction.entity';
 import { ServiceTransactionDtl } from './model/ServiceTransactionDtl.entity';
+import { ServiceTransactionDtlPhoto } from './model/ServiceTransactionDtlPhoto.entity';
 
 @Module({
   imports: [
     CustomerModule,
-    TypeOrmModule.forFeature([ServiceTransaction, ServiceTransactionDtl]),
+    TypeOrmModule.forFeature([
+      ServiceTransaction,
+      ServiceTransactionDtl,
+      ServiceTransactionDtlPhoto,
+    ]),
   ],
   controllers: [ServiceTransactionController],
   providers: [ServiceTransactionService, ServiceTransactionDtlService],

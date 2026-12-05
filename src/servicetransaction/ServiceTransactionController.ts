@@ -5,6 +5,7 @@ import {
   Header,
   Param,
   Post,
+  Put,
   Req,
   UseInterceptors,
 } from '@nestjs/common';
@@ -104,6 +105,30 @@ export class ServiceTransactionController extends BaseController {
     return createdWithBody(this.buildTransaction(transaction));
   }
 
+  @Put(':transactionCode')
+  @UseInterceptors(TransactionInterceptor)
+  async update(
+    @Param('transactionCode') transactionCode: string,
+    @Body()
+    requestBody: {
+      customer_id: number;
+      transaction_date: string;
+      transaction_detail: [];
+      rowversion: number;
+    },
+  ): Promise<unknown> {
+    validateRequiredField('Transaction Date', requestBody.transaction_date);
+    validateRequiredField('Rowversion', requestBody.rowversion);
+
+    const transaction = await this.serviceTransactionService.updateTransaction(
+      transactionCode,
+      new ServiceTransactionRequestDto(requestBody),
+      requestBody.rowversion,
+    );
+
+    return okWithBody(this.buildTransaction(transaction));
+  }
+
   @Post(':transactionCode/operation')
   async operate(
     @Param('transactionCode') transactionCode: string,
@@ -128,6 +153,7 @@ export class ServiceTransactionController extends BaseController {
       id: transaction.id,
       rowversion: transaction.rowversion,
       transaction_code: transaction.transactionCode,
+      customer_id: transaction.customerId,
       customer_name: transaction.customer?.customerName,
       customer_phone: transaction.customer?.customerPhone,
       status: transaction.status,

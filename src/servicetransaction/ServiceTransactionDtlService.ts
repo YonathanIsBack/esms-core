@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { BaseService } from 'src/core/BaseService';
+import { RecordValidationException } from 'src/core/exception/RecordValidationException';
 import { ServiceTransactionDtl } from './model/ServiceTransactionDtl.entity';
+import { ServiceTransactionDtlPhoto } from './model/ServiceTransactionDtlPhoto.entity';
 import { ServiceTransactionDetailDto } from 'src/types/ServiceTransactionDetailDto';
 
 @Injectable()
@@ -46,6 +48,34 @@ export class ServiceTransactionDtlService extends BaseService<ServiceTransaction
       },
       transaction,
     );
+  }
+
+  async replaceDetails(
+    transactionId: number,
+    details: ServiceTransactionDetailDto[],
+    transaction?: EntityManager,
+  ): Promise<ServiceTransactionDtl[]> {
+    const existingDetails = await this.getDetailsByTransactionId(
+      transactionId,
+      transaction,
+    );
+    const existingIds = existingDetails.map((detail) => detail.id);
+
+    if (existingIds.length > 0) {
+      const photoCount = await this.getRepository(transaction)
+        .manager.getRepository(ServiceTransactionDtlPhoto)
+        .count({ where: { transactionDtlId: In(existingIds) } });
+
+      if (photoCount > 0) {
+        throw new RecordValidationException(
+          'Item detail with photo cannot be replaced',
+        );
+      }
+
+      await this.getRepository(transaction).delete({ transactionId } as never);
+    }
+
+    return this.saveBulk(details, transactionId, transaction);
   }
 
   async getDetailsByTransactionId(

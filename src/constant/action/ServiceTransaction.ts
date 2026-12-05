@@ -1,5 +1,6 @@
 export const ServiceTransactionAction = Object.freeze({
   PAY: 'pay',
+  EDIT: 'edit',
 });
 
 export type ServiceTransactionActionValue =
