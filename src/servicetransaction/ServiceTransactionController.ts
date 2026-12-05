@@ -113,6 +113,22 @@ export class ServiceTransactionController extends BaseController {
     );
   }
 
+  @Get(':transactionCode/invoice-payments')
+  async getInvoicePayments(
+    @Param('transactionCode') transactionCode: string,
+  ): Promise<unknown> {
+    const serviceTransaction =
+      await this.serviceTransactionService.findByCode(transactionCode);
+
+    return okWithBody(
+      (
+        await this.invoicePaymentService.getAllByTransactionId(
+          serviceTransaction.id,
+        )
+      ).map(buildInvoicePayment),
+    );
+  }
+
   @Get(':transactionCode')
   async getOne(
     @Param('transactionCode') transactionCode: string,

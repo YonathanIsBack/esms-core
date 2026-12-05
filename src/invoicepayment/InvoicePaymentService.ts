@@ -46,6 +46,17 @@ export class InvoicePaymentService extends BaseService<InvoicePayment> {
     return record;
   }
 
+  async getAllByTransactionId(
+    transactionId: number,
+    transaction?: EntityManager,
+  ): Promise<InvoicePayment[]> {
+    return this.getRepository(transaction).find({
+      where: { transactionId },
+      relations: { paymentMethod: true, serviceTransaction: true },
+      order: { dateGenerated: 'ASC', id: 'ASC' },
+    });
+  }
+
   async getGeneratedByTransactionId(
     transactionId: number,
     transaction?: EntityManager,
