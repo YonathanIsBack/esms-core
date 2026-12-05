@@ -84,6 +84,7 @@ DELETE /customer/:customerId
 GET    /service-transaction                       paginated
 POST   /service-transaction
 GET    /service-transaction/:transactionCode
+PUT    /service-transaction/:transactionCode       CREATED only, replaces details
 GET    /service-transaction/:transactionCode/operation
 POST   /service-transaction/:transactionCode/operation
 GET    /service-transaction/:transactionCode/audit-trail

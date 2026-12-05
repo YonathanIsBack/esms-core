@@ -120,9 +120,11 @@ Top-level controllers extend it and call `super(service)`. It provides `getAudit
 - No comments in code. Classes only for controllers and services.
 
 ## Domain Rules
-ServiceTransaction status flow: `CREATED` -> `PAID`.
+ServiceTransaction status flow: `CREATED` -> `PAID` or `CREATED` -> `CANCELLED`. `PAID` and `CANCELLED` are terminal and expose no operations.
 
-Operations: `pay`.
+Operations: `pay`, `cancel`. `cancel` is only legal while the status is `CREATED` and sets `finishedDate`.
+
+Header and details are editable through `PUT /service-transaction/:transactionCode` while the status is still `CREATED`; details are replaced wholesale and the whole edit is refused when any detail row already has a photo.
 
 Status constants live in `src/constant/status/ServiceTransaction.ts`, operation names in `src/constant/action/ServiceTransaction.ts`. The service keeps a `Record<string, Operation[]>` map, overrides `buildOperations`, and `operation()` validates the legal set, calls `compareRowVersion`, then dispatches to a per-operation method that re-checks the current status.
 

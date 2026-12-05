@@ -23,8 +23,10 @@ import { ServiceTransactionDtlService } from './ServiceTransactionDtlService';
 const OPERATIONS_BY_STATUS: Record<string, Operation[]> = {
   [ServiceTransactionStatus.CREATED]: [
     { operationName: ServiceTransactionAction.PAY, displayName: 'Pay' },
+    { operationName: ServiceTransactionAction.CANCEL, displayName: 'Cancel' },
   ],
   [ServiceTransactionStatus.PAID]: [],
+  [ServiceTransactionStatus.CANCELLED]: [],
 };
 
 @Injectable()
@@ -173,9 +175,35 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
       case ServiceTransactionAction.PAY:
         await this.pay(record, additionalInformation, transaction);
         return;
+      case ServiceTransactionAction.CANCEL:
+        await this.cancel(record, additionalInformation, transaction);
+        return;
       default:
         throw new NoOperationFoundException(operationName);
     }
+  }
+
+  private async cancel(
+    record: ServiceTransaction,
+    additionalInformation: Record<string, unknown>,
+    transaction?: EntityManager,
+  ): Promise<void> {
+    if (record.status !== ServiceTransactionStatus.CREATED) {
+      throw new OperationConditionUnsatisfiedException(
+        'Transaction status is not CREATED',
+      );
+    }
+
+    await this.update(
+      record.id,
+      {
+        status: ServiceTransactionStatus.CANCELLED,
+        finishedDate: new Date(),
+      },
+      record.rowversion,
+      ServiceTransactionAction.CANCEL,
+      transaction,
+    );
   }
 
   private async pay(

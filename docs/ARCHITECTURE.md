@@ -255,6 +255,7 @@ Service transaction children live on the same controller because the parent is i
 GET    /service-transaction                        paginated list
 POST   /service-transaction                        create with header + details
 GET    /service-transaction/:transactionCode       one transaction with details
+PUT    /service-transaction/:transactionCode       edit header + details (CREATED only)
 GET    /service-transaction/:transactionCode/operation      legal operations now
 POST   /service-transaction/:transactionCode/operation      perform an operation
 GET    /service-transaction/:transactionCode/audit-trail    audit trail
@@ -303,7 +304,7 @@ servicetransaction/serviceTransaction.module.ts     dependency wiring
 
 Teaches: status constants split into `constant/status/` and `constant/action/`, the `Operation` map, `buildOperations`, `operation()` dispatch with `compareRowVersion`, per-operation methods that re-check status, calling `super.update` with an operation action name, controller-owned transactions, and `withAuditSource`.
 
-Flow: `CREATED` -> `PAID`. Operations: `pay`.
+Flow: `CREATED` -> `PAID` or `CREATED` -> `CANCELLED`. Operations: `pay`, `cancel` (both CREATED-only).
 
 ---
 
