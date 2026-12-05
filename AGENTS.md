@@ -112,6 +112,7 @@ Top-level controllers extend it and call `super(service)`. It provides `getAudit
 - Always use `src/core/responseBuilder.ts`; it is the only response builder.
 - Do not add `try/catch` by default; throw a domain exception instead.
 - Entities use PascalCase properties with snake_case column names.
+- Controllers never pre-format dates; send the raw `Date` so it serialises as ISO 8601. Presentation belongs to the client.
 - Every table has `id`, `rowversion`, `createdAt`, `updatedAt`, plus `status` where the entity has a lifecycle.
 - `findAllPaginated` sorts by `createdAt`, so new entities must define it.
 - Writes accept `transaction?: EntityManager` as the last parameter.

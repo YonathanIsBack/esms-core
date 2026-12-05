@@ -10,7 +10,6 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import dayjs from 'dayjs';
 import { BaseController } from 'src/core/BaseController';
 import { TransactionInterceptor } from 'src/core/TransactionInterceptor';
 import {
@@ -157,7 +156,7 @@ export class ServiceTransactionController extends BaseController {
       customer_name: transaction.customer?.customerName,
       customer_phone: transaction.customer?.customerPhone,
       status: transaction.status,
-      transaction_date: dayjs(transaction.transactionDate).format('DD-MM-YYYY'),
+      transaction_date: transaction.transactionDate,
       total_price: details.reduce(
         (total, detail) => Number(detail.price ?? 0) + total,
         0,
