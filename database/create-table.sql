@@ -106,3 +106,40 @@ CREATE TABLE esms.audit_trail_tbl (
 ENGINE=InnoDB
 DEFAULT CHARSET=utf8mb4
 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE esms.payment_method_tbl (
+	id BIGINT auto_increment NOT NULL,
+	method_name VARCHAR(100) NOT NULL,
+	account_number VARCHAR(100) NULL,
+	account_holder_name VARCHAR(100) NULL,
+	rowversion INT NOT NULL DEFAULT 1,
+	created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	CONSTRAINT payment_method_tbl_pk PRIMARY KEY (id),
+	CONSTRAINT uk_payment_method_tbl_method_name UNIQUE (method_name)
+)
+ENGINE=InnoDB
+DEFAULT CHARSET=utf8mb4
+COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE esms.invoice_payment_tbl (
+	id BIGINT auto_increment NOT NULL,
+	invoice_code VARCHAR(25) NOT NULL UNIQUE,
+	transaction_id BIGINT NOT NULL,
+	payment_method_id BIGINT NOT NULL,
+	date_generated DATE NOT NULL,
+	payment_amount DECIMAL(22,6) NULL,
+	proof_of_payment MEDIUMBLOB NULL,
+	reference_code VARCHAR(100) NULL,
+	status VARCHAR(25) NOT NULL,
+	rowversion INT NOT NULL DEFAULT 1,
+	created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	CONSTRAINT invoice_payment_tbl_pk PRIMARY KEY (id),
+	CONSTRAINT fk_invoice_payment_transaction FOREIGN KEY (transaction_id) REFERENCES service_transaction_tbl(id),
+	CONSTRAINT fk_invoice_payment_payment_method FOREIGN KEY (payment_method_id) REFERENCES payment_method_tbl(id),
+	INDEX idx_invoice_payment_transaction_id (transaction_id)
+)
+ENGINE=InnoDB
+DEFAULT CHARSET=utf8mb4
+COLLATE=utf8mb4_general_ci;

@@ -7,28 +7,58 @@ import {
   Post,
   Put,
   Req,
+  UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 import { BaseController } from 'src/core/BaseController';
+import { FileUploadTypeException } from 'src/core/exception/FileUploadTypeException';
 import { TransactionInterceptor } from 'src/core/TransactionInterceptor';
+import { validateRequiredField } from 'src/core/validations';
 import {
   ok,
   okWithBody,
   createdWithBody,
   okWithPagination,
 } from 'src/core/responseBuilder';
-import { validateRequiredField } from 'src/core/validations';
 import PlainInvoiceUtil from 'src/util/PlainInvoiceUtil';
+import { InvoicePaymentService } from 'src/invoicepayment/InvoicePaymentService';
+import { buildInvoicePayment } from 'src/invoicepayment/buildInvoicePayment';
 import { ServiceTransaction } from './model/ServiceTransaction.entity';
 import { ServiceTransactionRequestDto } from './model/request/ServiceTransactionRequestDto';
 import { ServiceTransactionService } from './ServiceTransactionService';
 import { Operation } from 'src/core/BaseService';
 
+const ALLOWED_PROOF_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+];
+const MAX_PROOF_BYTES = 5 * 1024 * 1024;
+
+type UploadedProofOfPayment = {
+  mimetype: string;
+  size: number;
+  buffer: Buffer;
+};
+
+function validateProofOfPayment(proofOfPayment: UploadedProofOfPayment): void {
+  if (!ALLOWED_PROOF_TYPES.includes(proofOfPayment.mimetype)) {
+    throw new FileUploadTypeException(ALLOWED_PROOF_TYPES);
+  }
+
+  if (proofOfPayment.size > MAX_PROOF_BYTES) {
+    throw new FileUploadTypeException(ALLOWED_PROOF_TYPES);
+  }
+}
+
 @Controller('service-transaction')
 export class ServiceTransactionController extends BaseController {
   constructor(
     private readonly serviceTransactionService: ServiceTransactionService,
+    private readonly invoicePaymentService: InvoicePaymentService,
   ) {
     super(serviceTransactionService);
   }
@@ -43,7 +73,7 @@ export class ServiceTransactionController extends BaseController {
   }
 
   @Get(':transactionCode/operation')
-  async fetchOperations(
+  async getOperations(
     @Param('transactionCode') transactionCode: string,
   ): Promise<unknown> {
     return okWithBody(
@@ -52,8 +82,8 @@ export class ServiceTransactionController extends BaseController {
   }
 
   @Get(':transactionCode/invoice/plain')
-  @Header('Content-Type', 'text/plain')
-  async invoicePlainText(
+  @Header('Content-Type', 'text/plain; charset=utf-8')
+  async getPlainInvoice(
     @Param('transactionCode') transactionCode: string,
   ): Promise<string> {
     const transaction =
@@ -63,25 +93,35 @@ export class ServiceTransactionController extends BaseController {
   }
 
   @Get(':transactionCode/audit-trail')
-  async getAuditTrailByCode(
+  async getAuditTrail(@Req() request: Request): Promise<unknown> {
+    return okWithBody(await this.getAuditTrails(request));
+  }
+
+  @Get(':transactionCode/invoice-payment')
+  async getGeneratedInvoicePayment(
     @Param('transactionCode') transactionCode: string,
   ): Promise<unknown> {
-    const transaction =
+    const serviceTransaction =
       await this.serviceTransactionService.findByCode(transactionCode);
 
     return okWithBody(
-      await this.serviceTransactionService.getAuditTrails(transaction.id),
+      buildInvoicePayment(
+        await this.invoicePaymentService.getGeneratedByTransactionId(
+          serviceTransaction.id,
+        ),
+      ),
     );
   }
 
   @Get(':transactionCode')
-  async findByCode(
+  async getOne(
     @Param('transactionCode') transactionCode: string,
   ): Promise<unknown> {
-    const transaction =
-      await this.serviceTransactionService.findByCode(transactionCode);
-
-    return okWithBody(this.buildTransaction(transaction));
+    return okWithBody(
+      this.buildTransaction(
+        await this.serviceTransactionService.findByCode(transactionCode),
+      ),
+    );
   }
 
   @Post()
@@ -129,20 +169,45 @@ export class ServiceTransactionController extends BaseController {
   }
 
   @Post(':transactionCode/operation')
+  @UseInterceptors(TransactionInterceptor)
+  @UseInterceptors(FileInterceptor('proofOfPayment'))
   async operate(
     @Param('transactionCode') transactionCode: string,
     @Body()
-    requestBody: { operationName: string; operation: Record<string, unknown> },
+    requestBody: {
+      operationName: string;
+      operation: Record<string, unknown> | string;
+    },
+    @UploadedFile() proofOfPayment?: UploadedProofOfPayment,
   ): Promise<unknown> {
     validateRequiredField('Operation Name', requestBody.operationName);
+
+    const operation = this.parseOperation(requestBody.operation);
+
+    if (operation.proofOfPayment == null && proofOfPayment != null) {
+      validateProofOfPayment(proofOfPayment);
+      operation.proofOfPayment = proofOfPayment.buffer;
+    }
 
     await this.serviceTransactionService.operation(
       requestBody.operationName,
       transactionCode,
-      requestBody.operation ?? {},
+      operation,
     );
 
     return ok();
+  }
+
+  private parseOperation(
+    operation: Record<string, unknown> | string | null | undefined,
+  ): Record<string, unknown> {
+    if (operation == null) {
+      return {};
+    }
+
+    return typeof operation === 'string'
+      ? (JSON.parse(operation) as Record<string, unknown>)
+      : operation;
   }
 
   private buildTransaction(transaction: ServiceTransaction) {

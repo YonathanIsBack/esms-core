@@ -16,12 +16,21 @@ import { withAuditSource } from 'src/core/RequestContext';
 import { ServiceTransactionAction } from 'src/constant/action/ServiceTransaction';
 import { ServiceTransactionStatus } from 'src/constant/status/ServiceTransaction';
 import { CustomerService } from 'src/customer/CustomerService';
+import { InvoicePaymentService } from 'src/invoicepayment/InvoicePaymentService';
+import { PaymentMethodService } from 'src/paymentmethod/PaymentMethodService';
 import { ServiceTransaction } from './model/ServiceTransaction.entity';
 import { ServiceTransactionRequestDto } from './model/request/ServiceTransactionRequestDto';
 import { ServiceTransactionDtlService } from './ServiceTransactionDtlService';
 
 const OPERATIONS_BY_STATUS: Record<string, Operation[]> = {
   [ServiceTransactionStatus.CREATED]: [
+    {
+      operationName: ServiceTransactionAction.GENERATE_INVOICE,
+      displayName: 'Generate Invoice',
+    },
+    { operationName: ServiceTransactionAction.CANCEL, displayName: 'Cancel' },
+  ],
+  [ServiceTransactionStatus.WAITING_FOR_PAYMENT]: [
     { operationName: ServiceTransactionAction.PAY, displayName: 'Pay' },
     { operationName: ServiceTransactionAction.CANCEL, displayName: 'Cancel' },
   ],
@@ -36,6 +45,8 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
     repository: Repository<ServiceTransaction>,
     private readonly customerService: CustomerService,
     private readonly serviceTransactionDtlService: ServiceTransactionDtlService,
+    private readonly paymentMethodService: PaymentMethodService,
+    private readonly invoicePaymentService: InvoicePaymentService,
   ) {
     super(ServiceTransaction, repository, 'Service Transaction');
   }
@@ -172,6 +183,9 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
     );
 
     switch (operationName) {
+      case ServiceTransactionAction.GENERATE_INVOICE:
+        await this.generateInvoice(record, additionalInformation, transaction);
+        return;
       case ServiceTransactionAction.PAY:
         await this.pay(record, additionalInformation, transaction);
         return;
@@ -183,7 +197,7 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
     }
   }
 
-  private async cancel(
+  private async generateInvoice(
     record: ServiceTransaction,
     additionalInformation: Record<string, unknown>,
     transaction?: EntityManager,
@@ -193,6 +207,42 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
         'Transaction status is not CREATED',
       );
     }
+
+    const paymentMethod = await this.paymentMethodService.getOneById(
+      Number(additionalInformation.paymentMethodId),
+      transaction,
+    );
+
+    await this.update(
+      record.id,
+      { status: ServiceTransactionStatus.WAITING_FOR_PAYMENT },
+      record.rowversion,
+      ServiceTransactionAction.GENERATE_INVOICE,
+      transaction,
+    );
+
+    await withAuditSource(this.buildAuditSource(record.id), () =>
+      this.invoicePaymentService.create(record.id, paymentMethod, transaction),
+    );
+  }
+
+  private async cancel(
+    record: ServiceTransaction,
+    additionalInformation: Record<string, unknown>,
+    transaction?: EntityManager,
+  ): Promise<void> {
+    if (
+      record.status !== ServiceTransactionStatus.CREATED &&
+      record.status !== ServiceTransactionStatus.WAITING_FOR_PAYMENT
+    ) {
+      throw new OperationConditionUnsatisfiedException(
+        'Transaction status is neither CREATED nor WAITING_FOR_PAYMENT',
+      );
+    }
+
+    await withAuditSource(this.buildAuditSource(record.id), () =>
+      this.invoicePaymentService.cancelByTransactionId(record.id, transaction),
+    );
 
     await this.update(
       record.id,
@@ -211,11 +261,32 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
     additionalInformation: Record<string, unknown>,
     transaction?: EntityManager,
   ): Promise<void> {
-    if (record.status !== ServiceTransactionStatus.CREATED) {
+    if (record.status !== ServiceTransactionStatus.WAITING_FOR_PAYMENT) {
       throw new OperationConditionUnsatisfiedException(
-        'Transaction status is not CREATED',
+        'Transaction status is not WAITING_FOR_PAYMENT',
       );
     }
+
+    const invoicePayment =
+      await this.invoicePaymentService.getGeneratedByTransactionId(
+        record.id,
+        transaction,
+      );
+    const paymentAmount = this.resolvePaymentAmount(
+      record,
+      additionalInformation.paymentAmount,
+    );
+
+    await withAuditSource(this.buildAuditSource(record.id), () =>
+      this.invoicePaymentService.settle(
+        invoicePayment.id,
+        paymentAmount,
+        (additionalInformation.proofOfPayment as Buffer) ?? null,
+        (additionalInformation.referenceCode as string) ?? null,
+        invoicePayment.rowversion,
+        transaction,
+      ),
+    );
 
     await this.update(
       record.id,
@@ -229,6 +300,40 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
       ServiceTransactionAction.PAY,
       transaction,
     );
+  }
+
+  private resolvePaymentAmount(
+    record: ServiceTransaction,
+    incomingPaymentAmount: unknown,
+  ): number {
+    const totalPayment = this.calculateRecordTotal(record);
+
+    if (incomingPaymentAmount == null || incomingPaymentAmount === '') {
+      return totalPayment;
+    }
+
+    const paymentAmount = Number(incomingPaymentAmount);
+
+    if (Number.isNaN(paymentAmount)) {
+      throw new RecordValidationException('Payment amount must be a number');
+    }
+
+    if (paymentAmount !== totalPayment) {
+      throw new RecordValidationException(
+        'Payment amount must be equal to the transaction total',
+      );
+    }
+
+    return paymentAmount;
+  }
+
+  private calculateRecordTotal(record: ServiceTransaction): number {
+    const detailTotal = (record.serviceTransactionDtls ?? []).reduce(
+      (total, detail) => total + Number(detail.price ?? 0),
+      0,
+    );
+
+    return detailTotal > 0 ? detailTotal : Number(record.totalPayment ?? 0);
   }
 
   protected override buildSearchWhereClause(

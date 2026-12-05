@@ -19,14 +19,16 @@ Two documents accompany this file:
 - `src/core` — base layer: `BaseService`, `BaseController`, `AuditTrail.entity`, `BaseException`, `exception/`, `AuthGuard`, `HttpExceptionFilter`, `RequestContext`, `RequestContextMiddleware`, `TransactionInterceptor`, `logger`, `responseBuilder`, `queryParams`, `validations`, `ModelNames`, `base-service.check.ts`
 - `src/constant` — `status/` and `action/` names per lifecycle resource
 - `src/config` — `DatabaseConnection.ts` (`TypeOrmModule.forRootAsync`), `RsaManager.ts`
-- `src/customer` — simple-resource reference
-- `src/servicetransaction` — lifecycle-resource reference
-- `src/user` — auth
+- `src/customer` - simple-resource reference
+- `src/paymentmethod` - second simple resource (unique `method_name`, RESTRICT FK from invoice payments)
+- `src/invoicepayment` - read-only child of a service transaction, rows created by `generateInvoice`
+- `src/servicetransaction` - lifecycle-resource reference
+- `src/user` - auth
 - `src/types`, `src/util` — shared DTO shapes and helpers
 - `database` — `create-table.sql` (schema source of truth)
 
 ## Entry Point
-`src/main.ts` creates the app from `AppModule`, installs `requestContextMiddleware` (`AsyncLocalStorage` store) and the global `HttpExceptionFilter`, then listens on `SERVER_PORT`. `src/app.module.ts` imports `ConfigModule`, `DatabaseConnection` and the three domain modules, and registers `AuthGuard` as `APP_GUARD`.
+`src/main.ts` creates the app from `AppModule`, installs `requestContextMiddleware` (`AsyncLocalStorage` store) and the global `HttpExceptionFilter`, then listens on `SERVER_PORT`. `src/app.module.ts` imports `ConfigModule`, `DatabaseConnection` and the domain modules, and registers `AuthGuard` as `APP_GUARD`.
 
 ## Request Lifecycle
 1. `requestContextMiddleware` opens the store with `url` and `menuUrl` (`X-Menu-Url` header).
@@ -44,6 +46,8 @@ Every controller is authenticated unless its handler carries `@Public()`.
 | `/user` | `UserController` | `POST /user`, `POST /user/authenticate` |
 | `/session` | `UserController` | `POST /session/verify` |
 | `/customer` | `CustomerController` | — |
+| `/payment-method` | `PaymentMethodController` | — |
+| `/invoice-payment` | `InvoicePaymentController` | — |
 | `/service-transaction` | `ServiceTransactionController` | — |
 
 Child routes stay on their parent controller. Service transaction children are addressed by `:transactionCode`, not by id. Customer audit trail is `GET /customer/:customerId/audit-trail`.
@@ -121,9 +125,14 @@ Top-level controllers extend it and call `super(service)`. It provides `getAudit
 - No comments in code. Classes only for controllers and services.
 
 ## Domain Rules
-ServiceTransaction status flow: `CREATED` -> `PAID` or `CREATED` -> `CANCELLED`. `PAID` and `CANCELLED` are terminal and expose no operations.
+ServiceTransaction status flow: `CREATED` -> `WAITING_FOR_PAYMENT` -> `PAID`, or `CANCELLED` from either open status. `PAID` and `CANCELLED` are terminal and expose no operations.
 
-Operations: `pay`, `cancel`. `cancel` is only legal while the status is `CREATED` and sets `finishedDate`.
+Operations: `generateInvoice`, `pay`, `cancel`, `edit`.
+- `CREATED` exposes `generateInvoice` and `cancel`. `generateInvoice` requires `paymentMethodId`, creates an `InvoicePayment` with status `GENERATED`, and moves the transaction to `WAITING_FOR_PAYMENT`.
+- `WAITING_FOR_PAYMENT` exposes `pay` and `cancel`. `pay` settles the matching `GENERATED` invoice (amount defaults to the transaction total; a supplied amount must match it), records proof and reference, and moves both rows to `PAID`.
+- `cancel` from `WAITING_FOR_PAYMENT` also cancels the `GENERATED` invoice payment.
+
+InvoicePayment statuses: `CREATED` (reserved, unused), `GENERATED`, `PAID`, `CANCELLED`. One service transaction has many invoice payments; a transaction has at most one `GENERATED` invoice at a time.
 
 Header and details are editable through `PUT /service-transaction/:transactionCode` while the status is still `CREATED`; details are replaced wholesale and the whole edit is refused when any detail row already has a photo.
 

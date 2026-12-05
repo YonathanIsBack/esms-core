@@ -81,10 +81,22 @@ POST   /customer
 PUT    /customer/:customerId
 DELETE /customer/:customerId
 
+GET    /payment-method                            paginated
+POST   /payment-method
+GET    /payment-method/:paymentMethodId
+PUT    /payment-method/:paymentMethodId
+DELETE /payment-method/:paymentMethodId
+GET    /payment-method/:paymentMethodId/audit-trail
+
+GET    /invoice-payment                           paginated
+GET    /invoice-payment/:invoiceCode
+GET    /invoice-payment/:invoiceCode/audit-trail
+
 GET    /service-transaction                       paginated
 POST   /service-transaction
 GET    /service-transaction/:transactionCode
 PUT    /service-transaction/:transactionCode       CREATED only, replaces details
+GET    /service-transaction/:transactionCode/invoice-payment
 GET    /service-transaction/:transactionCode/operation
 POST   /service-transaction/:transactionCode/operation
 GET    /service-transaction/:transactionCode/audit-trail

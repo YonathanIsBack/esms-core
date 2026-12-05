@@ -1,5 +1,6 @@
 export const ServiceTransactionAction = Object.freeze({
   PAY: 'pay',
+  GENERATE_INVOICE: 'generateInvoice',
   EDIT: 'edit',
   CANCEL: 'cancel',
 });
