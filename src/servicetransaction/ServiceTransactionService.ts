@@ -32,6 +32,10 @@ const OPERATIONS_BY_STATUS: Record<string, Operation[]> = {
   ],
   [ServiceTransactionStatus.WAITING_FOR_PAYMENT]: [
     { operationName: ServiceTransactionAction.PAY, displayName: 'Pay' },
+    {
+      operationName: ServiceTransactionAction.REGENERATE_INVOICE,
+      displayName: 'Regenerate Invoice',
+    },
     { operationName: ServiceTransactionAction.CANCEL, displayName: 'Cancel' },
   ],
   [ServiceTransactionStatus.PAID]: [],
@@ -186,6 +190,13 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
       case ServiceTransactionAction.GENERATE_INVOICE:
         await this.generateInvoice(record, additionalInformation, transaction);
         return;
+      case ServiceTransactionAction.REGENERATE_INVOICE:
+        await this.regenerateInvoice(
+          record,
+          additionalInformation,
+          transaction,
+        );
+        return;
       case ServiceTransactionAction.PAY:
         await this.pay(record, additionalInformation, transaction);
         return;
@@ -195,6 +206,35 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
       default:
         throw new NoOperationFoundException(operationName);
     }
+  }
+
+  private async regenerateInvoice(
+    record: ServiceTransaction,
+    additionalInformation: Record<string, unknown>,
+    transaction?: EntityManager,
+  ): Promise<void> {
+    if (record.status !== ServiceTransactionStatus.WAITING_FOR_PAYMENT) {
+      throw new OperationConditionUnsatisfiedException(
+        'Transaction status is not WAITING_FOR_PAYMENT',
+      );
+    }
+
+    const paymentMethod = await this.paymentMethodService.getOneById(
+      Number(additionalInformation.paymentMethodId),
+      transaction,
+    );
+
+    await withAuditSource(this.buildAuditSource(record.id), async () => {
+      await this.invoicePaymentService.cancelByTransactionId(
+        record.id,
+        transaction,
+      );
+      await this.invoicePaymentService.create(
+        record.id,
+        paymentMethod,
+        transaction,
+      );
+    });
   }
 
   private async generateInvoice(

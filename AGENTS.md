@@ -21,7 +21,7 @@ Two documents accompany this file:
 - `src/config` — `DatabaseConnection.ts` (`TypeOrmModule.forRootAsync`), `RsaManager.ts`
 - `src/customer` - simple-resource reference
 - `src/paymentmethod` - second simple resource (unique `method_name`, RESTRICT FK from invoice payments)
-- `src/invoicepayment` - read-only child of a service transaction, rows created by `generateInvoice`; exposes `getAllByTransactionId` (ordered `dateGenerated ASC`) and `buildInvoicePayment` for the snake_case response shape
+- `src/invoicepayment` - child of a service transaction, rows created by `generateInvoice`/`regenerateInvoice`; exposes `getAllByTransactionId` (ordered `dateGenerated ASC`) and `buildInvoicePayment` for the snake_case response shape. Legal operations per record: `cancel` while `GENERATED`, none otherwise.
 - `src/servicetransaction` - lifecycle-resource reference
 - `src/user` - auth
 - `src/types`, `src/util` — shared DTO shapes and helpers
@@ -61,7 +61,7 @@ GET  /service-transaction/:transactionCode/invoice/plain             plain-text 
 POST /service-transaction/:transactionCode/operation                 pay accepts multipart proof
 ```
 
-`InvoicePaymentController` is read-only: `GET /invoice-payment`, `GET /:invoiceCode`, `GET /:invoiceCode/audit-trail`. Rows are only created by `generateInvoice` and only settled/cancelled through the transaction operation route.
+`InvoicePaymentController` is list/detail/audit plus its own operation route: `GET /invoice-payment`, `GET /:invoiceCode`, `GET /:invoiceCode/audit-trail`, `GET /:invoiceCode/operation`, `POST /:invoiceCode/operation` (`cancel` only, while `GENERATED`). Rows are only created by `generateInvoice`/`regenerateInvoice`; `pay` still settles through the transaction operation route.
 
 ## Architecture
 
@@ -138,8 +138,9 @@ Top-level controllers extend it and call `super(service)`. It provides `getAudit
 ## Domain Rules
 ServiceTransaction status flow: `CREATED` -> `WAITING_FOR_PAYMENT` -> `PAID`, or `CANCELLED` from either open status. `PAID` and `CANCELLED` are terminal and expose no operations.
 
-Operations: `generateInvoice`, `pay`, `cancel`, `edit`.
+Operations: `generateInvoice`, `regenerateInvoice`, `pay`, `cancel`, `edit`.
 - `CREATED` exposes `generateInvoice` and `cancel`. `generateInvoice` requires `paymentMethodId`, creates an `InvoicePayment` with status `GENERATED`, and moves the transaction to `WAITING_FOR_PAYMENT`.
+- `WAITING_FOR_PAYMENT` exposes `pay`, `regenerateInvoice` and `cancel`. `regenerateInvoice` takes the same `paymentMethodId`, cancels the current `GENERATED` invoice through `cancelByTransactionId`, then creates a fresh one; the transaction stays `WAITING_FOR_PAYMENT`.
 - `WAITING_FOR_PAYMENT` exposes `pay` and `cancel`. `pay` settles the matching `GENERATED` invoice (amount defaults to the transaction total; a supplied amount must match it), records proof and reference, and moves both rows to `PAID`.
 - `cancel` from `WAITING_FOR_PAYMENT` also cancels the `GENERATED` invoice payment.
 
@@ -147,7 +148,7 @@ Operations: `generateInvoice`, `pay`, `cancel`, `edit`.
 
 The payment amount falls back to the sum of `serviceTransactionDtls[].price` when `totalPayment` is NULL — legacy transactions leave it NULL.
 
-InvoicePayment statuses: `CREATED` (reserved, unused), `GENERATED`, `PAID`, `CANCELLED`. One service transaction has many invoice payments; a transaction has at most one `GENERATED` invoice at a time.
+InvoicePayment statuses: `CREATED` (reserved, unused), `GENERATED`, `PAID`, `CANCELLED`. One service transaction has many invoice payments; a transaction has at most one `GENERATED` invoice at a time. Invoice payments are cancelled either directly (`POST /invoice-payment/:invoiceCode/operation` with `cancel`) or as a side effect of `regenerateInvoice` and transaction `cancel`. The transaction detail shows the most recent invoice by `dateGenerated` that is not `CANCELLED`, or `-` when none is left.
 
 Header and details are editable through `PUT /service-transaction/:transactionCode` while the status is still `CREATED`; details are replaced wholesale and the whole edit is refused when any detail row already has a photo.
 

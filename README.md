@@ -91,6 +91,8 @@ GET    /payment-method/:paymentMethodId/audit-trail
 GET    /invoice-payment                           paginated
 GET    /invoice-payment/:invoiceCode
 GET    /invoice-payment/:invoiceCode/audit-trail
+GET    /invoice-payment/:invoiceCode/operation
+POST   /invoice-payment/:invoiceCode/operation     cancel only (GENERATED)
 
 GET    /service-transaction                       paginated
 POST   /service-transaction

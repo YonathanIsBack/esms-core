@@ -1,8 +1,18 @@
-import { Controller, Get, Param, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Req,
+  UseInterceptors,
+} from '@nestjs/common';
 import type { Request } from 'express';
 import { BaseController } from 'src/core/BaseController';
 import { PaginatedResult } from 'src/core/BaseService';
-import { okWithBody, okWithPagination } from 'src/core/responseBuilder';
+import { TransactionInterceptor } from 'src/core/TransactionInterceptor';
+import { validateRequiredField } from 'src/core/validations';
+import { ok, okWithBody, okWithPagination } from 'src/core/responseBuilder';
 import { InvoicePayment } from './model/InvoicePayment.entity';
 import { buildInvoicePayment } from './buildInvoicePayment';
 import { InvoicePaymentService } from './InvoicePaymentService';
@@ -22,6 +32,48 @@ export class InvoicePaymentController extends BaseController {
       result.pagination,
       result.data.map(buildInvoicePayment),
     );
+  }
+
+  @Get(':invoiceCode/operation')
+  async getOperations(
+    @Param('invoiceCode') invoiceCode: string,
+  ): Promise<unknown> {
+    return okWithBody(
+      await this.invoicePaymentService.getOperationsByCode(invoiceCode),
+    );
+  }
+
+  @Post(':invoiceCode/operation')
+  @UseInterceptors(TransactionInterceptor)
+  async operate(
+    @Param('invoiceCode') invoiceCode: string,
+    @Body()
+    requestBody: {
+      operationName: string;
+      operation: Record<string, unknown> | string | null | undefined;
+    },
+  ): Promise<unknown> {
+    validateRequiredField('Operation Name', requestBody.operationName);
+
+    await this.invoicePaymentService.operation(
+      invoiceCode,
+      requestBody.operationName,
+      this.parseOperation(requestBody.operation),
+    );
+
+    return ok();
+  }
+
+  private parseOperation(
+    operation: Record<string, unknown> | string | null | undefined,
+  ): Record<string, unknown> {
+    if (operation == null) {
+      return {};
+    }
+
+    return typeof operation === 'string'
+      ? (JSON.parse(operation) as Record<string, unknown>)
+      : operation;
   }
 
   @Get(':invoiceCode')

@@ -93,7 +93,7 @@ src/
 
   customer/                         simple resource reference
   paymentmethod/                    second simple resource (unique method name)
-  invoicepayment/                   read-only child of service transaction
+  invoicepayment/                   child of service transaction (cancel operation only)
   servicetransaction/               lifecycle resource reference
   user/                             auth: RSA password storage, RS256 token
   types/                            shared DTO shapes
@@ -269,12 +269,14 @@ GET    /service-transaction/:transactionCode/invoice-payments every invoice, dat
 GET    /service-transaction/:transactionCode/invoice/plain   plain-text invoice
 ```
 
-Invoice payments are addressed by `invoice_code`, not id, and the controller is read-only:
+Invoice payments are addressed by `invoice_code`, not id. They are created only by the parent's operations and expose a single `cancel` operation while `GENERATED`:
 
 ```
 GET    /invoice-payment                        paginated list
 GET    /invoice-payment/:invoiceCode           one invoice payment
 GET    /invoice-payment/:invoiceCode/audit-trail
+GET    /invoice-payment/:invoiceCode/operation legal operations now
+POST   /invoice-payment/:invoiceCode/operation cancel only (GENERATED)
 ```
 
 Customer:
@@ -305,19 +307,21 @@ customer/customer.module.ts              TypeOrmModule.forFeature + wiring
 
 Teaches: entity conventions, base service delegation, base controller inheritance, search override, pagination, audit trail exposure, response envelopes, exception usage. `paymentmethod` is the same shape with a unique name check and a RESTRICT FK from invoice payments.
 
-### 8.1b InvoicePayment — copy this for a read-only child
+### 8.1b InvoicePayment - copy this for a code-addressed child
 
 ```
+constant/action/InvoicePayment.ts         operation names (cancel)
 constant/status/InvoicePayment.ts         GENERATED, PAID, CANCELLED (+ reserved CREATED)
 invoicepayment/model/InvoicePayment.entity.ts   transaction FK, payment method FK, mediumblob proof
 invoicepayment/InvoicePaymentService.ts   getAllByTransactionId, getGeneratedByTransactionId,
-                                          create, settle, cancelByTransactionId
+                                          getOperationsByCode, operation, create, settle,
+                                          cancelByTransactionId, markCancelled
 invoicepayment/buildInvoicePayment.ts     shared snake_case response mapper
-invoicepayment/InvoicePaymentController.ts      read-only list / detail / audit trail
+invoicepayment/InvoicePaymentController.ts      list / detail / audit trail / operation
 invoicepayment/invoicePayment.module.ts   typeorm feature only
 ```
 
-Teaches: a child resource addressed by its own code, no create/update/delete endpoints, rows created by the parent's operation, and one shared mapper used by both controllers so list and detail responses stay identical.
+Teaches: a child resource addressed by its own code, no create/update/delete endpoints, rows created by the parent's operation, a local `cancel` operation that keeps the lifecycle in the child, and one shared mapper used by both controllers so list and detail responses stay identical.
 
 ### 8.2 ServiceTransaction — copy this for a resource with a lifecycle
 
@@ -333,12 +337,11 @@ servicetransaction/serviceTransaction.module.ts     dependency wiring
 
 Teaches: status constants split into `constant/status/` and `constant/action/`, the `Operation` map, `buildOperations`, `operation()` dispatch with `compareRowVersion`, per-operation methods that re-check status, calling `super.update` with an operation action name, controller-owned transactions, and `withAuditSource`.
 
-Flow: `CREATED` -> `WAITING_FOR_PAYMENT` -> `PAID`, or `CANCELLED` from either open status. Operations: `generateInvoice` (CREATED), `pay` (WAITING_FOR_PAYMENT), `cancel` (either open status). `PAID` and `CANCELLED` expose nothing.
+Flow: `CREATED` -> `WAITING_FOR_PAYMENT` -> `PAID`, or `CANCELLED` from either open status. Operations: `generateInvoice` (CREATED), `pay` and `regenerateInvoice` (WAITING_FOR_PAYMENT), `cancel` (either open status). `PAID` and `CANCELLED` expose nothing.
 
-`generateInvoice` requires `paymentMethodId`, creates an `InvoicePayment` with status `GENERATED` inside `withAuditSource`, and moves the transaction to `WAITING_FOR_PAYMENT`. `pay` settles that invoice — payment amount defaults to `totalPayment`, falling back to the sum of detail prices when NULL, and a supplied amount must equal it — then flips both rows to `PAID`. `cancel` from `WAITING_FOR_PAYMENT` cascades to the `GENERATED` invoice payment.
+`generateInvoice` requires `paymentMethodId`, creates an `InvoicePayment` with status `GENERATED` inside `withAuditSource`, and moves the transaction to `WAITING_FOR_PAYMENT`. `regenerateInvoice` takes the same payload while `WAITING_FOR_PAYMENT`, cancels the current `GENERATED` invoice, then creates a new one. `pay` settles that invoice — payment amount defaults to `totalPayment`, falling back to the sum of detail prices when NULL, and a supplied amount must equal it — then flips both rows to `PAID`. `cancel` from `WAITING_FOR_PAYMENT` cascades to the `GENERATED` invoice payment.
 
-`InvoicePaymentController` is read-only and `InvoicePaymentService` owns `getAllByTransactionId` (ordered `dateGenerated ASC`, then `id ASC`) plus the shared `buildInvoicePayment` mapper that flattens the row into snake_case with `payment_method_name`, `account_number`, `account_holder_name`, `transaction_code` and `total_payment`.
-
+`InvoicePaymentService` owns `getAllByTransactionId` (ordered `dateGenerated ASC`, then `id ASC`), `getOperationsByCode`/`operation` for the child's own `cancel` while `GENERATED`, plus the shared `buildInvoicePayment` mapper that flattens the row into snake_case with `payment_method_name`, `account_number`, `account_holder_name`, `transaction_code` and `total_payment`. The child's controller exposes only list, detail, audit trail and that operation route.
 ---
 
 ## 9. Transactions

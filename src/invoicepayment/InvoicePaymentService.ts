@@ -3,10 +3,15 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import {
   BaseService,
+  Operation,
   PaginatedResult,
   PaginationOptions,
+  compareRowVersion,
 } from 'src/core/BaseService';
 import { EntityNotFoundException } from 'src/core/exception/EntityNotFoundException';
+import { NoOperationFoundException } from 'src/core/exception/NoOperationFoundException';
+import { OperationConditionUnsatisfiedException } from 'src/core/exception/OperationConditionUnsatisfiedException';
+import { InvoicePaymentAction } from 'src/constant/action/InvoicePayment';
 import { InvoicePaymentStatus } from 'src/constant/status/InvoicePayment';
 import { PaymentMethod } from 'src/paymentmethod/model/PaymentMethod.entity';
 import { InvoicePayment } from './model/InvoicePayment.entity';
@@ -46,6 +51,15 @@ export class InvoicePaymentService extends BaseService<InvoicePayment> {
     return record;
   }
 
+  async getOperationsByCode(
+    invoiceCode: string,
+    transaction?: EntityManager,
+  ): Promise<Operation[]> {
+    return this.buildOperations(
+      await this.findByCode(invoiceCode, transaction),
+    );
+  }
+
   async getAllByTransactionId(
     transactionId: number,
     transaction?: EntityManager,
@@ -57,23 +71,64 @@ export class InvoicePaymentService extends BaseService<InvoicePayment> {
     });
   }
 
+  async operation(
+    invoiceCode: string,
+    operationName: string,
+    additionalInformation: Record<string, unknown>,
+    transaction?: EntityManager,
+  ): Promise<void> {
+    const record = await this.findByCode(invoiceCode, transaction);
+    const availableOperations = this.buildOperations(record);
+
+    if (
+      !availableOperations.some(
+        (operation) => operation.operationName === operationName,
+      )
+    ) {
+      throw new NoOperationFoundException(operationName);
+    }
+
+    compareRowVersion(
+      record.rowversion,
+      additionalInformation.rowversion as number,
+    );
+
+    switch (operationName) {
+      case InvoicePaymentAction.CANCEL:
+        await this.cancel(record, transaction);
+        return;
+      default:
+        throw new NoOperationFoundException(operationName);
+    }
+  }
+
   async getGeneratedByTransactionId(
     transactionId: number,
     transaction?: EntityManager,
   ): Promise<InvoicePayment> {
-    const record = await this.getRepository(transaction).findOne({
-      where: {
-        transactionId,
-        status: InvoicePaymentStatus.GENERATED,
-      },
-      relations: { serviceTransaction: true, paymentMethod: true },
-    });
+    const record = await this.getGeneratedByTransactionIdOrNull(
+      transactionId,
+      transaction,
+    );
 
     if (record == null) {
       throw new EntityNotFoundException('Generated Invoice Payment');
     }
 
     return record;
+  }
+
+  private async getGeneratedByTransactionIdOrNull(
+    transactionId: number,
+    transaction?: EntityManager,
+  ): Promise<InvoicePayment | null> {
+    return this.getRepository(transaction).findOne({
+      where: {
+        transactionId,
+        status: InvoicePaymentStatus.GENERATED,
+      },
+      relations: { serviceTransaction: true, paymentMethod: true },
+    });
   }
 
   async create(
@@ -122,22 +177,50 @@ export class InvoicePaymentService extends BaseService<InvoicePayment> {
     transactionId: number,
     transaction?: EntityManager,
   ): Promise<void> {
-    const record = await this.getRepository(transaction).findOne({
-      where: {
-        transactionId,
-        status: InvoicePaymentStatus.GENERATED,
-      },
-    });
+    const record = await this.getGeneratedByTransactionIdOrNull(
+      transactionId,
+      transaction,
+    );
 
     if (record == null) {
       return;
     }
 
+    await this.markCancelled(record, transaction);
+  }
+
+  protected override buildOperations(record: InvoicePayment): Operation[] {
+    if (record.status !== InvoicePaymentStatus.GENERATED) {
+      return [];
+    }
+
+    return [
+      { operationName: InvoicePaymentAction.CANCEL, displayName: 'Cancel' },
+    ];
+  }
+
+  private async cancel(
+    record: InvoicePayment,
+    transaction?: EntityManager,
+  ): Promise<void> {
+    if (record.status !== InvoicePaymentStatus.GENERATED) {
+      throw new OperationConditionUnsatisfiedException(
+        'Invoice status is not GENERATED',
+      );
+    }
+
+    await this.markCancelled(record, transaction);
+  }
+
+  private async markCancelled(
+    record: InvoicePayment,
+    transaction?: EntityManager,
+  ): Promise<void> {
     await this.update(
       record.id,
       { status: InvoicePaymentStatus.CANCELLED },
       record.rowversion,
-      'cancel',
+      InvoicePaymentAction.CANCEL,
       transaction,
     );
   }

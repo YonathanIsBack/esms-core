@@ -11,7 +11,7 @@ description: Use when adding, changing or reviewing any module in this NestJS 11
 - `paymentmethod` — the same shape with a unique name check and a RESTRICT foreign key.
 - `servicetransaction` — the advanced module. Copy its shape only when you need status flow, operations, transactions and cross-entity audit sources.
 
-`invoicepayment` is the read-only child pattern: addressed by its own code, list/detail/audit only, no create/update/delete, rows created by the parent's operation through a shared response mapper.
+`invoicepayment` is the code-addressed child pattern: addressed by its own code, list/detail/audit plus a single `cancel` operation while `GENERATED`, no create/update/delete, rows created by the parent's operation through a shared response mapper.
 
 Never invent a new pattern when one of these already covers the case.
 
