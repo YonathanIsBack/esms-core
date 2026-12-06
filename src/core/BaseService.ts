@@ -92,7 +92,7 @@ export abstract class BaseService<T extends ObjectLiteral> {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  protected buildOperations(record: T): Operation[] {
+  protected buildOperations(record: T): Operation[] | Promise<Operation[]> {
     return [];
   }
 
@@ -229,7 +229,7 @@ export abstract class BaseService<T extends ObjectLiteral> {
   ): Promise<Operation[]> {
     const record = await this.getOneById(id, transaction);
 
-    return this.buildOperations(record);
+    return await this.buildOperations(record);
   }
 
   async getAuditTrails(

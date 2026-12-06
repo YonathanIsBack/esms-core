@@ -55,7 +55,7 @@ export class InvoicePaymentService extends BaseService<InvoicePayment> {
     invoiceCode: string,
     transaction?: EntityManager,
   ): Promise<Operation[]> {
-    return this.buildOperations(
+    return await this.buildOperations(
       await this.findByCode(invoiceCode, transaction),
     );
   }
@@ -78,7 +78,7 @@ export class InvoicePaymentService extends BaseService<InvoicePayment> {
     transaction?: EntityManager,
   ): Promise<void> {
     const record = await this.findByCode(invoiceCode, transaction);
-    const availableOperations = this.buildOperations(record);
+    const availableOperations = await this.buildOperations(record);
 
     if (
       !availableOperations.some(
@@ -116,6 +116,18 @@ export class InvoicePaymentService extends BaseService<InvoicePayment> {
     }
 
     return record;
+  }
+
+  async hasGeneratedInvoice(
+    transactionId: number,
+    transaction?: EntityManager,
+  ): Promise<boolean> {
+    const record = await this.getGeneratedByTransactionIdOrNull(
+      transactionId,
+      transaction,
+    );
+
+    return record != null;
   }
 
   private async getGeneratedByTransactionIdOrNull(

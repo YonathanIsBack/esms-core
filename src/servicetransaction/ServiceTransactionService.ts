@@ -91,7 +91,7 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
       transaction,
     );
 
-    return this.buildOperations(record);
+    return await this.buildOperations(record);
   }
 
   async create(
@@ -171,7 +171,7 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
       transactionCode,
       transaction,
     );
-    const availableOperations = this.buildOperations(record);
+    const availableOperations = await this.buildOperations(record);
 
     if (
       !availableOperations.some(
@@ -390,8 +390,21 @@ export class ServiceTransactionService extends BaseService<ServiceTransaction> {
     return { transactionCode: Like(`%${searchParam}%`), ...statusFilter };
   }
 
-  protected override buildOperations(record: ServiceTransaction): Operation[] {
-    return OPERATIONS_BY_STATUS[record.status] ?? [];
+  protected override async buildOperations(
+    record: ServiceTransaction,
+  ): Promise<Operation[]> {
+    const operations = OPERATIONS_BY_STATUS[record.status] ?? [];
+
+    if (
+      record.status !== ServiceTransactionStatus.WAITING_FOR_PAYMENT ||
+      (await this.invoicePaymentService.hasGeneratedInvoice(record.id))
+    ) {
+      return operations;
+    }
+
+    return operations.filter(
+      (operation) => operation.operationName !== ServiceTransactionAction.PAY,
+    );
   }
 
   protected override getReadableColumnName(columnName: string): string {

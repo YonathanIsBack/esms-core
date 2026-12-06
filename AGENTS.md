@@ -82,7 +82,7 @@ Hooks subclasses override:
 - `buildSearchWhereClause(searchParam, options)` — return a TypeORM `where` object, or `undefined`
 - `buildListRelations()` — relation names loaded by `findAllPaginated`
 - `getReadableColumnName(columnName)` — human readable audit labels
-- `buildOperations(record)` — legal operations per status
+- `buildOperations(record)` — legal operations per status; may return a promise when the answer needs a database lookup
 
 `compareRowVersion(current, incoming)` is a standalone export. `Operation`, `PaginationOptions`, `Pagination`, `PaginatedResult` are exported from the same file.
 
@@ -143,6 +143,7 @@ Operations: `generateInvoice`, `regenerateInvoice`, `pay`, `cancel`, `edit`.
 - `WAITING_FOR_PAYMENT` exposes `pay`, `regenerateInvoice` and `cancel`. `regenerateInvoice` takes the same `paymentMethodId`, cancels the current `GENERATED` invoice through `cancelByTransactionId`, then creates a fresh one; the transaction stays `WAITING_FOR_PAYMENT`.
 - `WAITING_FOR_PAYMENT` exposes `pay` and `cancel`. `pay` settles the matching `GENERATED` invoice (amount defaults to the transaction total; a supplied amount must match it), records proof and reference, and moves both rows to `PAID`.
 - `cancel` from `WAITING_FOR_PAYMENT` also cancels the `GENERATED` invoice payment.
+- `buildOperations` is async: it drops `pay` when the transaction is `WAITING_FOR_PAYMENT` but has no `GENERATED` invoice left (only possible after cancelling the invoice directly). Both the menu and the POST route use the same check, so a stale client gets `400 Operation pay does not exist or is not available`.
 
 `pay` accepts JSON or `multipart/form-data`: the proof file comes in as the `proofOfPayment` field (jpeg/png/webp/pdf, 5 MB cap) and `operation` may be a JSON string in the form body. `FileInterceptor` is bound on the same route; `@types/multer` is not installed, so the file is typed locally as `{ mimetype, size, buffer }`.
 

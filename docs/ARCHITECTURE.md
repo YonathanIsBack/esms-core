@@ -337,11 +337,11 @@ servicetransaction/serviceTransaction.module.ts     dependency wiring
 
 Teaches: status constants split into `constant/status/` and `constant/action/`, the `Operation` map, `buildOperations`, `operation()` dispatch with `compareRowVersion`, per-operation methods that re-check status, calling `super.update` with an operation action name, controller-owned transactions, and `withAuditSource`.
 
-Flow: `CREATED` -> `WAITING_FOR_PAYMENT` -> `PAID`, or `CANCELLED` from either open status. Operations: `generateInvoice` (CREATED), `pay` and `regenerateInvoice` (WAITING_FOR_PAYMENT), `cancel` (either open status). `PAID` and `CANCELLED` expose nothing.
+Flow: `CREATED` -> `WAITING_FOR_PAYMENT` -> `PAID`, or `CANCELLED` from either open status. Operations: `generateInvoice` (CREATED), `pay` and `regenerateInvoice` (WAITING_FOR_PAYMENT), `cancel` (either open status). `PAID` and `CANCELLED` expose nothing. `buildOperations` is async because `pay` is filtered out while `WAITING_FOR_PAYMENT` has no `GENERATED` invoice left.
 
 `generateInvoice` requires `paymentMethodId`, creates an `InvoicePayment` with status `GENERATED` inside `withAuditSource`, and moves the transaction to `WAITING_FOR_PAYMENT`. `regenerateInvoice` takes the same payload while `WAITING_FOR_PAYMENT`, cancels the current `GENERATED` invoice, then creates a new one. `pay` settles that invoice — payment amount defaults to `totalPayment`, falling back to the sum of detail prices when NULL, and a supplied amount must equal it — then flips both rows to `PAID`. `cancel` from `WAITING_FOR_PAYMENT` cascades to the `GENERATED` invoice payment.
 
-`InvoicePaymentService` owns `getAllByTransactionId` (ordered `dateGenerated ASC`, then `id ASC`), `getOperationsByCode`/`operation` for the child's own `cancel` while `GENERATED`, plus the shared `buildInvoicePayment` mapper that flattens the row into snake_case with `payment_method_name`, `account_number`, `account_holder_name`, `transaction_code` and `total_payment`. The child's controller exposes only list, detail, audit trail and that operation route.
+`InvoicePaymentService` owns `getAllByTransactionId` (ordered `dateGenerated ASC`, then `id ASC`), `hasGeneratedInvoice`/`getGeneratedByTransactionId`, `getOperationsByCode`/`operation` for the child's own `cancel` while `GENERATED`, plus the shared `buildInvoicePayment` mapper that flattens the row into snake_case with `payment_method_name`, `account_number`, `account_holder_name`, `transaction_code` and `total_payment`. The child's controller exposes only list, detail, audit trail and that operation route.
 ---
 
 ## 9. Transactions

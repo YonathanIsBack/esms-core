@@ -212,13 +212,14 @@ async operation(
   transaction?: EntityManager,
 ) {
   const record = await this.getTransaction(...);
-  assertOperationAvailable(this.buildOperations(record), operationName);
+  assertOperationAvailable(await this.buildOperations(record), operationName);
   compareRowVersion(record.rowversion, additionalInformation.rowversion as number);
   switch (operationName) { ... }
 }
 ```
 
 Rules:
+- `buildOperations` may return a promise; `await` it everywhere it is called. Use that when an operation is only legal if some other row exists.
 - `operation()` re-checks the current status inside each per-operation method before writing.
 - Status-changing writes call `super.update(...)` with the operation action name, so the audit entry records the operation, not `update`.
 - `compareRowVersion` runs before the write; a stale handle yields 409.
