@@ -5,12 +5,15 @@ description: Use when adding, changing or reviewing any module in this NestJS 11
 
 # ESMS Core — NestJS + TypeORM
 
-`src/core/` is the base layer and it is the product: `BaseService`, `BaseController`, exceptions, `AuthGuard`, audit trail, pagination, response builder, transaction handling. `customer` and `servicetransaction` are the two worked examples:
+`src/core/` is the base layer and it is the product: `BaseService`, `BaseController`, exceptions, `AuthGuard`, audit trail, pagination, response builder, transaction handling. Three worked examples:
 
 - `customer` — the simple CRUD module. Copy its shape for any new simple resource.
+- `paymentmethod` — the same shape with a unique name check and a RESTRICT foreign key.
 - `servicetransaction` — the advanced module. Copy its shape only when you need status flow, operations, transactions and cross-entity audit sources.
 
-Never invent a new pattern when one of these two already covers the case.
+`invoicepayment` is the read-only child pattern: addressed by its own code, list/detail/audit only, no create/update/delete, rows created by the parent's operation through a shared response mapper.
+
+Never invent a new pattern when one of these already covers the case.
 
 ## 1. Decide which layer owns the change
 
@@ -221,6 +224,7 @@ Rules:
 - `compareRowVersion` runs before the write; a stale handle yields 409.
 - Wrap writes that mutate another entity's rows in `withAuditSource(this.buildAuditSource(record.id), () => ...)`.
 - The controller keeps the same routes but only passes `operationName` and the operation body down.
+- An operation that carries a file adds `@UseInterceptors(FileInterceptor('proofOfPayment'))` next to `TransactionInterceptor`, types the file locally (`{ mimetype, size, buffer }` — `@types/multer` is not installed), validates the mime type and size, and accepts either a JSON body or `multipart/form-data` where `operation` is a JSON string.
 
 ## 4. Rowversion
 

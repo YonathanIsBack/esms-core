@@ -85,12 +85,15 @@ src/
   constant/
     action/ServiceTransaction.ts    operation names
     status/ServiceTransaction.ts    status names
+    status/InvoicePayment.ts        invoice payment status names
 
   config/
     DatabaseConnection.ts           TypeOrmModule.forRootAsync
     RsaManager.ts                   RSA key pair for passwords and RS256 tokens
 
   customer/                         simple resource reference
+  paymentmethod/                    second simple resource (unique method name)
+  invoicepayment/                   read-only child of service transaction
   servicetransaction/               lifecycle resource reference
   user/                             auth: RSA password storage, RS256 token
   types/                            shared DTO shapes
@@ -247,6 +250,8 @@ Every controller is authenticated unless its handler carries `@Public()`. Routes
 | `/user` | `UserController` | `POST /user`, `POST /user/authenticate` |
 | `/session` | `UserController` | `POST /session/verify` |
 | `/customer` | `CustomerController` | — |
+| `/payment-method` | `PaymentMethodController` | — |
+| `/invoice-payment` | `InvoicePaymentController` | — |
 | `/service-transaction` | `ServiceTransactionController` | — |
 
 Service transaction children live on the same controller because the parent is identified by code, not id:
@@ -256,10 +261,20 @@ GET    /service-transaction                        paginated list
 POST   /service-transaction                        create with header + details
 GET    /service-transaction/:transactionCode       one transaction with details
 PUT    /service-transaction/:transactionCode       edit header + details (CREATED only)
-GET    /service-transaction/:transactionCode/operation      legal operations now
-POST   /service-transaction/:transactionCode/operation      perform an operation
-GET    /service-transaction/:transactionCode/audit-trail    audit trail
-GET    /service-transaction/:transactionCode/invoice/plain  plain-text invoice
+GET    /service-transaction/:transactionCode/operation       legal operations now
+POST   /service-transaction/:transactionCode/operation       perform an operation (JSON or multipart)
+GET    /service-transaction/:transactionCode/audit-trail     audit trail
+GET    /service-transaction/:transactionCode/invoice-payment the open GENERATED invoice
+GET    /service-transaction/:transactionCode/invoice-payments every invoice, dateGenerated ASC
+GET    /service-transaction/:transactionCode/invoice/plain   plain-text invoice
+```
+
+Invoice payments are addressed by `invoice_code`, not id, and the controller is read-only:
+
+```
+GET    /invoice-payment                        paginated list
+GET    /invoice-payment/:invoiceCode           one invoice payment
+GET    /invoice-payment/:invoiceCode/audit-trail
 ```
 
 Customer:
@@ -275,7 +290,7 @@ DELETE /customer/:customerId
 
 ---
 
-## 8. The two references
+## 8. The references
 
 ### 8.1 Customer — copy this for a simple resource
 
@@ -288,7 +303,21 @@ customer/CustomerController.ts           CRUD handlers + validation + audit trai
 customer/customer.module.ts              TypeOrmModule.forFeature + wiring
 ```
 
-Teaches: entity conventions, base service delegation, base controller inheritance, search override, pagination, audit trail exposure, response envelopes, exception usage.
+Teaches: entity conventions, base service delegation, base controller inheritance, search override, pagination, audit trail exposure, response envelopes, exception usage. `paymentmethod` is the same shape with a unique name check and a RESTRICT FK from invoice payments.
+
+### 8.1b InvoicePayment — copy this for a read-only child
+
+```
+constant/status/InvoicePayment.ts         GENERATED, PAID, CANCELLED (+ reserved CREATED)
+invoicepayment/model/InvoicePayment.entity.ts   transaction FK, payment method FK, mediumblob proof
+invoicepayment/InvoicePaymentService.ts   getAllByTransactionId, getGeneratedByTransactionId,
+                                          create, settle, cancelByTransactionId
+invoicepayment/buildInvoicePayment.ts     shared snake_case response mapper
+invoicepayment/InvoicePaymentController.ts      read-only list / detail / audit trail
+invoicepayment/invoicePayment.module.ts   typeorm feature only
+```
+
+Teaches: a child resource addressed by its own code, no create/update/delete endpoints, rows created by the parent's operation, and one shared mapper used by both controllers so list and detail responses stay identical.
 
 ### 8.2 ServiceTransaction — copy this for a resource with a lifecycle
 
@@ -304,7 +333,11 @@ servicetransaction/serviceTransaction.module.ts     dependency wiring
 
 Teaches: status constants split into `constant/status/` and `constant/action/`, the `Operation` map, `buildOperations`, `operation()` dispatch with `compareRowVersion`, per-operation methods that re-check status, calling `super.update` with an operation action name, controller-owned transactions, and `withAuditSource`.
 
-Flow: `CREATED` -> `PAID` or `CREATED` -> `CANCELLED`. Operations: `pay`, `cancel` (both CREATED-only).
+Flow: `CREATED` -> `WAITING_FOR_PAYMENT` -> `PAID`, or `CANCELLED` from either open status. Operations: `generateInvoice` (CREATED), `pay` (WAITING_FOR_PAYMENT), `cancel` (either open status). `PAID` and `CANCELLED` expose nothing.
+
+`generateInvoice` requires `paymentMethodId`, creates an `InvoicePayment` with status `GENERATED` inside `withAuditSource`, and moves the transaction to `WAITING_FOR_PAYMENT`. `pay` settles that invoice — payment amount defaults to `totalPayment`, falling back to the sum of detail prices when NULL, and a supplied amount must equal it — then flips both rows to `PAID`. `cancel` from `WAITING_FOR_PAYMENT` cascades to the `GENERATED` invoice payment.
+
+`InvoicePaymentController` is read-only and `InvoicePaymentService` owns `getAllByTransactionId` (ordered `dateGenerated ASC`, then `id ASC`) plus the shared `buildInvoicePayment` mapper that flattens the row into snake_case with `payment_method_name`, `account_number`, `account_holder_name`, `transaction_code` and `total_payment`.
 
 ---
 

@@ -21,7 +21,7 @@ Two documents accompany this file:
 - `src/config` — `DatabaseConnection.ts` (`TypeOrmModule.forRootAsync`), `RsaManager.ts`
 - `src/customer` - simple-resource reference
 - `src/paymentmethod` - second simple resource (unique `method_name`, RESTRICT FK from invoice payments)
-- `src/invoicepayment` - read-only child of a service transaction, rows created by `generateInvoice`
+- `src/invoicepayment` - read-only child of a service transaction, rows created by `generateInvoice`; exposes `getAllByTransactionId` (ordered `dateGenerated ASC`) and `buildInvoicePayment` for the snake_case response shape
 - `src/servicetransaction` - lifecycle-resource reference
 - `src/user` - auth
 - `src/types`, `src/util` — shared DTO shapes and helpers
@@ -51,6 +51,17 @@ Every controller is authenticated unless its handler carries `@Public()`.
 | `/service-transaction` | `ServiceTransactionController` | — |
 
 Child routes stay on their parent controller. Service transaction children are addressed by `:transactionCode`, not by id. Customer audit trail is `GET /customer/:customerId/audit-trail`.
+
+Invoice payments are addressed by `:invoiceCode` (e.g. `INV-<timestamp>`). Service transaction children:
+
+```
+GET  /service-transaction/:transactionCode/invoice-payment           the open GENERATED invoice
+GET  /service-transaction/:transactionCode/invoice-payments          every invoice, dateGenerated ASC
+GET  /service-transaction/:transactionCode/invoice/plain             plain-text invoice
+POST /service-transaction/:transactionCode/operation                 pay accepts multipart proof
+```
+
+`InvoicePaymentController` is read-only: `GET /invoice-payment`, `GET /:invoiceCode`, `GET /:invoiceCode/audit-trail`. Rows are only created by `generateInvoice` and only settled/cancelled through the transaction operation route.
 
 ## Architecture
 
@@ -131,6 +142,10 @@ Operations: `generateInvoice`, `pay`, `cancel`, `edit`.
 - `CREATED` exposes `generateInvoice` and `cancel`. `generateInvoice` requires `paymentMethodId`, creates an `InvoicePayment` with status `GENERATED`, and moves the transaction to `WAITING_FOR_PAYMENT`.
 - `WAITING_FOR_PAYMENT` exposes `pay` and `cancel`. `pay` settles the matching `GENERATED` invoice (amount defaults to the transaction total; a supplied amount must match it), records proof and reference, and moves both rows to `PAID`.
 - `cancel` from `WAITING_FOR_PAYMENT` also cancels the `GENERATED` invoice payment.
+
+`pay` accepts JSON or `multipart/form-data`: the proof file comes in as the `proofOfPayment` field (jpeg/png/webp/pdf, 5 MB cap) and `operation` may be a JSON string in the form body. `FileInterceptor` is bound on the same route; `@types/multer` is not installed, so the file is typed locally as `{ mimetype, size, buffer }`.
+
+The payment amount falls back to the sum of `serviceTransactionDtls[].price` when `totalPayment` is NULL — legacy transactions leave it NULL.
 
 InvoicePayment statuses: `CREATED` (reserved, unused), `GENERATED`, `PAID`, `CANCELLED`. One service transaction has many invoice payments; a transaction has at most one `GENERATED` invoice at a time.
 
